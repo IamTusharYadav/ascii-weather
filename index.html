@@ -78,12 +78,13 @@ button{font:inherit;color:inherit;cursor:pointer}
   <button data-k="fog">Fog</button>
   <button data-k="storm">Storm</button>
   <button id="tod">Time: live</button>
+  <button id="scn">Scene</button>
 </nav>
 
 <div id="pick" hidden>
   <div class="sheet" role="dialog" aria-label="Pick a city">
     <h2>Pick your city</h2>
-    <p>The riverside will show its live weather and light.</p>
+    <p>The scene will show its live weather and light.</p>
     <input id="q" placeholder="Search a city, e.g. Fulda" autocomplete="off" enterkeyhint="search">
     <ul id="res"></ul>
     <div class="row">
@@ -130,7 +131,9 @@ const POOLS=[
  'vvvvvvvvvvvv','wwwwwwwwwwww', // 25-26 birds
  '.:;!|il1I|H#',           // 27 rock
  ' ..:;~-~=+~*',           // 28 chimney smoke
- '._-=_=-~=#=#'            // 29 roofs
+ '._-=_=-~=#=#',           // 29 roofs
+ ' .\':;!|i|!I|',          // 30 aurora rays
+ ' .,:;~*oO0@@'            // 31 sea foam, spray, drops on glass
 ];
 const NP=POOLS.length;
 
@@ -149,24 +152,25 @@ const U={grid:{value:new THREE.Vector2(1,1)},aspect:{value:1},sc:{value:1},time:
  bf0:{value:new THREE.Vector3(0,-9,0)},bf1:{value:new THREE.Vector3(0,-9,0)},bf2:{value:new THREE.Vector3(0,-9,0)}};
 
 // ---------- pass 1: paint the scene, one sample per character cell; alpha carries the material ----------
-const SCENE=`precision highp float;
+const COMMON=`precision highp float;
 varying vec2 vUv;
 uniform vec2 grid;uniform float aspect,sc,time,wind,cloud,rain,snow,fog,storm,snowG,tone,flash,boltX,ffly,leafA,slant,lightI,night,elev,tx,hx,bfly;
 uniform vec3 zen,hor,lightC,sunP,moonP,bf0,bf1,bf2;
-const float LF=.66;
 float h1(float n){return fract(sin(n*12.9898)*43758.5453);}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y);}
 float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
 float rid(vec2 p){float v=0.,a=.55;for(int i=0;i<5;i++){float n=1.-abs(noise(p)*2.-1.);v+=a*n*n;p=p*2.07+vec2(3.1,1.7);a*=.48;}return v;}
 float hwf(){return .5*aspect/sc;}
+vec2 lightPos(){return mix(moonP.xy,sunP.xy,sunP.z);}
+float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
+`;
+const ALPINE=COMMON+`const float LF=.66;
 float amp(){return mix(1.,.42,clamp((sc-.78)/.22,0.,1.));}
 float meadow(float x){float hw=hwf();return .44-.22*smoothstep(-hw,hw,x)+.015*sin(x*5.+1.)+.008*noise(vec2(x*12.,1.));}
 float fk(){return mix(1.,1.7,clamp((sc-.78)/.22,0.,1.));}
 float mNear(float x){return LF+.01+.48*amp()*pow(rid(vec2(x*1.7*fk()+2.,.5)),1.35);}
 float mFar(float x){return LF+.07+.75*amp()*pow(rid(vec2(x*1.05*fk()+7.3,2.5)),1.35);}
-vec2 lightPos(){return mix(moonP.xy,sunP.xy,sunP.z);}
-float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
 
 vec4 sky(vec2 p){
   float T=1./sc;
@@ -457,6 +461,703 @@ void main(){
 }
 `;
 
+// ---------- kit shared by the newer scenes: sky, clouds, weather overlays, common props ----------
+const KIT=COMMON+`
+float TOPY(){return 1./sc;}
+float kx(){return clamp((hwf()-.3)/.5,0.,1.);} // 0 on a portrait phone, 1 on a wide screen
+vec3 LIc(){return lightC*lightI;}
+vec4 skyAt(vec2 p,float hz){
+  vec3 c=mix(hor,zen,smoothstep(hz,TOPY()*1.05,p.y))*.72;
+  vec2 d=p-sunP.xy;float r=length(d),sr=.04;
+  float clear=1.-cloud*.85;
+  vec3 sunC=mix(vec3(1.,.55,.3),vec3(1.,.92,.66),smoothstep(0.,.3,elev))*1.15;
+  c+=mix(vec3(1.,.5,.25),vec3(1.,.78,.5),smoothstep(0.,.3,elev))*.55*exp(-r*6.)*clear*sunP.z;
+  vec2 dm=p-moonP.xy;float rm=length(dm);
+  c+=vec3(.45,.55,.9)*.2*exp(-rm*9.)*clear*moonP.z;
+  float da=sunP.z*smoothstep(.3,.7,clear),ma=moonP.z*smoothstep(.3,.7,clear);
+  if(r<sr&&da>.05)return vec4(mix(c,sunC,da),4.);
+  if(rm<sr*.8&&length(dm-vec2(.016,.011))>sr*.66&&ma>.05)return vec4(mix(c,vec3(.92,.94,1.),ma),4.);
+  return vec4(c,1.);
+}
+// drifting clouds: a mist band at bandY that sinks to the horizon in fog, plus sky cover that grows with cloud
+vec4 cloudAt(vec2 p,vec4 base,float hz,float bandY){
+  vec2 q=p*vec2(2.4,6.5)+vec2(time*.014*(.35+wind*2.),0.);
+  float n=fbm(q)+.45*fbm(q*2.6+vec2(time*.02,1.));
+  float by=mix(bandY,hz+.05,fog);
+  float band=exp(-pow((p.y-by)/(.07+.12*fog),2.));
+  float skyc=smoothstep(hz+(TOPY()-hz)*.35,TOPY()*.98,p.y);
+  float cov=.18*band+cloud*(.55*band+.85*skyc)+fog*band;
+  float A=clamp((n-(1.32-cov*.9))*2.6,0.,1.);
+  if(A>0.){
+    vec3 cc=mix(vec3(.96,.97,.99),vec3(.32,.34,.4),clamp(storm*.85+rain*.6,0.,1.));
+    cc*=.68+.45*smoothstep(.3,.9,fbm(q*1.6+vec2(0.,-.5)));
+    cc=mix(cc,hor,.2)*lightI*mix(lightC,vec3(1.),.4);
+    cc+=vec3(1.,.55,.35)*.35*exp(-length(p-sunP.xy)*4.)*sunP.z*(1.-cloud*.6);
+    cc+=vec3(.85,.82,1.)*flash*.7;
+    base.rgb=mix(base.rgb,cc,A*.95);
+    if(A>.6)base.a=2.;
+  }
+  return base;
+}
+// ridged peaks with the noise's narrow working range stretched, so they read as peaks rather than a wall
+float peaks(float x,float seed,float base,float h,float f){return base+h*smoothstep(.4,.95,rid(vec2(x*f+seed,seed*.37)));}
+vec3 rockC(vec2 p,float top,float hz,float haze){
+  float str=noise(vec2(p.x*70.,p.y*5.))*.6+noise(vec2(p.x*22.,p.y*13.))*.4;
+  vec2 L=lightPos();float ls=sign(L.x-p.x+.0001);
+  float gx=noise(vec2(p.x*9.+.05,p.y*4.))-noise(vec2(p.x*9.-.05,p.y*4.));
+  float lit=clamp(.6+.45*clamp(gx*8.*ls,-1.,1.),.25,1.2);
+  vec3 c=mix(vec3(.42,.43,.48),vec3(.84,.82,.78),str)*lit;
+  float fr=(p.y-hz)/max(top-hz,.001)+.12*(noise(p*vec2(24.,18.))-.5);
+  float sn=clamp(smoothstep(.62-snowG*.3-tone*.1,.78-snowG*.3-tone*.1,fr)*(.5+.5*str)+snowG*.6*smoothstep(.4,.7,str),0.,1.);
+  c=mix(c,vec3(.93,.95,1.)*(.72+.32*lit),sn)*LIc();
+  float ag=sunP.z*smoothstep(.32,.02,elev)*smoothstep(-.12,.02,elev)*(1.-cloud*.8);
+  c+=vec3(1.,.4,.32)*ag*smoothstep(.3,.9,fr)*.5*lit;
+  return mix(c,hor*.85,haze);
+}
+vec4 starsAt(vec4 o,vec2 cell){
+  if(o.a==1.&&night>.2){float hs=h2(cell);if(hs<.014*(1.-cloud)){float tw=.5+.5*sin(time*(1.+hs*90.)+hs*400.);return vec4(vec3(.85,.88,1.)*(.25+.45*tw)*night,3.);}}
+  return o;
+}
+vec4 birdsAt(vec4 o,vec2 p,float cw,float ch,float y0){
+  float bvis=sunP.z*(1.-rain)*(1.-snow)*(1.-storm)*(1.-fog);
+  if(bvis>.3&&p.y>y0){float hw=hwf();for(int i=0;i<5;i++){float fi=float(i);
+    vec2 bq=vec2((fract(time*.016+h1(fi*4.1))*2.8-1.4)*hw+fi*.03,y0+.08+.14*h1(fi*2.3)+.012*sin(time*1.3+fi));
+    vec2 dd=abs(p-bq)/vec2(cw,ch);
+    if(dd.x<.6&&dd.y<.6)o=vec4(hor*.4+.04,sin(time*9.+fi*2.)>0.?25.:26.);}}
+  return o;
+}
+vec4 smokeAt(vec4 o,vec2 p,vec2 c0,float amt){
+  float sa=clamp(amt,0.,1.)*(1.-storm*.6);
+  if(sa>.05){for(int i=0;i<7;i++){float fi=float(i),life=fract(time*.07+fi/7.);
+    vec2 sp=c0+vec2(life*(.03+.22*wind)+.012*sin(time*.8+fi*2.),life*.16);
+    float rr=.006+.028*life,a=(1.-life)*sa,dd=length((p-sp)*vec2(1.,1.3));
+    if(dd<rr){o.rgb=mix(o.rgb,vec3(.82,.84,.88)*max(lightI,.45),a*.65*smoothstep(rr,rr*.4,dd));if(a>.35)o.a=28.;}}}
+  return o;
+}
+vec4 pineAt(vec2 p,float bx,float by,float h,float w,float sn){
+  float t=(p.y-by)/h;
+  if(t<0.||t>1.)return vec4(-1.);
+  float dx=p.x-bx-wind*(.01+.02*storm)*t*t*sin(time*(1.2+wind)+bx*9.),tier=fract(t*7.+.3);
+  float hwid=w*(1.-t)*(.6+.4*(1.-tier))+.003;
+  if(t<.06&&abs(dx)<w*.1)return vec4(vec3(.3,.2,.12)*LIc(),10.);
+  if(abs(dx)<hwid&&t>.04){
+    vec2 L=lightPos();float side=dx/hwid*sign(L.x-bx+.0001);
+    float b=(.55+.35*side)*(.72+.4*noise(p*vec2(120.,60.)))*(.75+.35*(1.-tier));
+    vec3 c=mix(vec3(.04,.2,.11),vec3(.12,.38,.18),.5+.5*side)*b;
+    c=mix(c,vec3(.93,.96,1.)*(.7+.3*side),sn*smoothstep(.45,.85,tier)*.95);
+    return vec4(c*LIc(),11.);}
+  return vec4(-1.);
+}
+vec3 glints(vec3 c,vec2 p,vec2 cell,float d){
+  float pw=.008+.05*d,gl=h2(cell+floor(time*6.));
+  float sv=sunP.z*smoothstep(-.06,.12,elev)*(1.-cloud*.85),mv=moonP.z*.8*(1.-cloud*.85);
+  if(abs(p.x-sunP.x)<pw&&gl>.6)c+=vec3(1.,.84,.58)*sv*.8;
+  if(abs(p.x-moonP.x)<pw&&gl>.6)c+=vec3(.75,.8,1.)*mv;
+  if(gl>.996)c+=vec3(.3)*lightI*(1.-cloud*.7);
+  return c;
+}
+vec3 rainRings(vec3 c,vec2 p){
+  vec2 q=vec2(p.x*24.,p.y*70.);vec2 id=floor(q);vec2 f=fract(q)-.5;float rr=fract(time*.9+h2(id));
+  if(h2(id+5.)<rain*.6&&abs(length(f)-rr*.5)<.08)c+=vec3(.4,.5,.55)*(1.-rr)*lightI;
+  return c;
+}
+vec4 weatherFx(vec4 o,vec2 p,vec2 cell,float hz,float cw,float ch){
+  {vec2 dv=p-sunP.xy;float ang=atan(dv.y,dv.x);
+   float ry=pow(.5*noise(vec2(ang*9.,time*.07))+.5*noise(vec2(ang*23.,time*.05+3.)),2.5)*2.2;
+   float fall=exp(-length(dv)*1.3)*smoothstep(.02,-.08,dv.y);
+   o.rgb+=mix(vec3(1.,.6,.3),vec3(1.,.9,.65),smoothstep(0.,.35,elev))*ry*fall*sunP.z*(1.-cloud*.9)*(1.-fog*.6)*.22;}
+  if(rain>.01){
+    float rc=floor(cell.x+cell.y*slant*.5);
+    float sp=(16.+storm*9.)*(.8+.4*h1(rc));
+    float yy=(cell.y+time*sp)/(6.+5.*h1(rc+2.));
+    if(h2(vec2(rc,floor(yy)))<rain*.18&&fract(yy)<.3)o=vec4(vec3(.6,.72,.88)*(.5+.5*lightI)+.05,13.);
+  }
+  if(snow>.01){for(int L=0;L<2;L++){float fl=float(L),g=3.+fl;
+    float colv=h1(floor(cell.x/g)+fl*7.);
+    vec2 q=vec2(cell.x+sin(time*.6+cell.y*.12+fl*2.+colv*6.)*1.6+time*wind*3.,cell.y+time*(2.2+fl*1.8)*(.7+.6*colv)+colv*40.);
+    vec2 id=floor(q/g);vec2 f=mod(q,g);
+    if(h2(id+fl*13.)<snow*.42&&f.x<1.&&f.y<1.)o=vec4(vec3(.93,.96,1.)*(.6+.4*lightI)*(.78+.22*fl),14.);}}
+  if(flash>.05&&p.y>hz+.06){
+    float bx=boltX+.07*(fbm(vec2(p.y*8.,boltX*10.))-.5)+.015*sin(p.y*45.);
+    if(abs(p.x-bx)<cw*.8)o=vec4(vec3(.95,.9,1.)*min(flash*1.4,1.),16.);
+  }
+  if(fog>.01){
+    float f=fog*(.35+.65*fbm(p*vec2(2.5,9.)+vec2(time*.04,0.)))*smoothstep(hz+.25,hz-.05,p.y)*mix(.55,1.,smoothstep(hz-.35,hz-.1,p.y));
+    if(o.a==11.||o.a==22.||o.a==29.)f*=.6;
+    o.rgb=mix(o.rgb,vec3(.74,.78,.82)*lightI,f*.8);
+    if(f>.5&&(o.a<=7.&&o.a!=3.&&o.a!=4.))o.a=21.;
+  }
+  return o;
+}
+`;
+
+// ---------- scene: lighthouse on sea cliffs ----------
+const COAST=KIT+`
+const float HZ=.5;
+float cliffTop(float x){return .6+.035*noise(vec2(x*7.,3.))+.012*sin(x*23.);}
+float faceX(float y){return mix(-.06,.1,kx())+.05*(fbm(vec2(y*10.,1.))-.5)-(.62-y)*.22;}
+float baseY(float x){return .3+.02*noise(vec2(x*9.,7.));}
+float lhX(){return faceX(.62)+mix(.16,.3,kx());}
+float cotX(){return lhX()-mix(.085,.11,kx());}
+float lampOn(){return clamp(night*1.3+fog*.7+storm*.6+rain*.3,0.,1.)*(1.-sunP.z*.75*(1.-max(fog,storm)));}
+float farLand(float x){float hw=hwf();return HZ+(.008+.045*smoothstep(-hw*.1,-hw*.9,x)*(.5+.5*noise(vec2(x*6.,9.))))*smoothstep(hw*.25,-hw*.05,x);}
+
+vec4 lighthouse(vec2 p){
+  float lx=lhX(),by=cliffTop(lx)-.006,H=.25,dx=p.x-lx,t=(p.y-by)/H;
+  vec2 L=lightPos();float ls=sign(L.x-lx+.0001);
+  float lamp=lampOn();
+  if(t>=0.&&t<1.){
+    float w=mix(.03,.02,t);
+    if(abs(dx)>=w)return vec4(-1.);
+    vec3 c=mix(vec3(.95,.94,.9),vec3(.8,.16,.13),step(.5,fract(t*4.5+.25)));
+    c*=.6+.4*(.5+.5*dx/w*ls);
+    if(abs(dx)<.0055&&(abs(t-.35)<.025||abs(t-.65)<.025)){if(night>.35)return vec4(vec3(1.,.8,.45)*(.6+.4*night),16.);c=vec3(.12,.14,.18);}
+    return vec4(c*LIc()+vec3(1.,.82,.5)*lamp*.3*smoothstep(.75,1.,t),22.);
+  }
+  float y=p.y-by-H;
+  if(y>=0.&&y<.008&&abs(dx)<.031)return vec4(vec3(.2,.2,.22)*LIc(),22.);
+  if(y>=.008&&y<.013&&abs(dx)<.029&&fract(dx*160.)<.4)return vec4(vec3(.22)*LIc(),22.);
+  if(y>=.008&&y<.04&&abs(dx)<.016){
+    if(lamp>.12)return vec4(mix(vec3(.35,.45,.5)*LIc(),vec3(1.,.92,.65),lamp)*(1.+.4*lamp),16.);
+    return vec4(mix(vec3(.25,.35,.42),hor,.35)*LIc()+.08*lightI,22.);
+  }
+  if(y>=.04&&y<.062&&abs(dx)<.019*(1.-(y-.04)/.022)+.002)return vec4(mix(vec3(.5,.13,.1),vec3(.94,.96,1.),snowG*.6)*LIc(),29.);
+  if(y>=.062&&y<.076&&abs(dx)<.0025)return vec4(vec3(.3)*LIc(),10.);
+  return vec4(-1.);
+}
+vec2 chimney(){float cx=cotX(),by=cliffTop(cx)-.004;return vec2(cx+.022,by+.042+.035*(1.-.022/.057)+.016);}
+vec4 cottage(vec2 p){
+  float cx=cotX(),by=cliffTop(cx)-.004,dx=p.x-cx,W=.045;
+  vec2 L=lightPos();float s=dx*sign(L.x-cx+.0001)>0.?1.:.76;
+  float wt=by+.042,ry=wt+.035*(1.-abs(dx)/(W+.012));
+  if(abs(p.x-cx-.022)<.005&&p.y>wt&&p.y<ry+.016)return vec4(vec3(.45,.4,.38)*LIc(),22.);
+  if(abs(dx)<W+.012&&p.y>=wt-.003&&p.y<ry)return vec4(mix(vec3(.28,.3,.36)*s,vec3(.94,.96,1.)*s,snowG*.9)*LIc(),29.);
+  if(abs(dx)<W&&p.y>=by&&p.y<wt){
+    float gc=fract((dx+W)/(2.*W)*3.);
+    if(gc>.3&&gc<.7&&p.y>by+.014&&p.y<by+.03){
+      if(night>.3)return vec4(vec3(1.,.74,.36)*(.6+.4*night),16.);
+      return vec4(vec3(.15,.2,.26)*lightI,22.);}
+    return vec4(vec3(.93,.9,.84)*s*LIc(),22.);
+  }
+  return vec4(-1.);
+}
+vec4 cliff(vec2 p){
+  float top=cliffTop(p.x),fx=faceX(p.y),b=baseY(p.x);
+  if(p.y>top||p.x<fx||p.y<b-.03)return vec4(-1.);
+  vec2 L=lightPos();
+  float dist=p.x-fx;
+  float strata=noise(vec2(p.x*5.,p.y*70.))*.55+noise(vec2(p.x*30.,p.y*14.))*.45;
+  float crack=smoothstep(.09,0.,abs(noise(vec2(p.x*45.,p.y*2.5))-.5));
+  float lit=.55+.45*-sign(L.x-fx)*smoothstep(.06,0.,dist)+.2*(strata-.5)-.3*crack;
+  vec3 c=mix(vec3(.38,.33,.3),vec3(.74,.65,.52),strata)*lit*(.85+.15*step(.5,fract(p.y*38.+noise(vec2(p.x*8.,0.)))));
+  c=mix(c,c*.45,smoothstep(b+.05,b,p.y));
+  float g=smoothstep(.03,.012,top-p.y+.02*(noise(vec2(p.x*40.,1.))-.5));
+  g=max(g,smoothstep(.74,.86,noise(p*vec2(30.,55.)))*.8*step(.02,dist)*step(b+.06,p.y));
+  vec3 gc=mix(mix(vec3(.28,.52,.14),vec3(.5,.7,.2),noise(p*vec2(60.,30.))),vec3(.55,.5,.25),tone*.4);
+  c=mix(c,gc,g);
+  float sn=snowG*max(g,smoothstep(.5,.8,strata)*.6);
+  c=mix(c,vec3(.93,.95,1.)*(.8+.2*lit),sn);
+  return vec4(c*LIc(),g>.5?(sn>.5?15.:7.):27.);
+}
+vec4 sea(vec2 p,vec2 cell){
+  float d=max(HZ-p.y,0.),z=1./(d+.03),sw=.3+wind*.7+storm;
+  float u=p.x*z*.35;
+  float w=sin(z*1.3-time*(1.1+wind*.6)+fbm(vec2(u*1.5,z*.15))*4.+sin(u*2.)*.8);
+  float w2=sin(z*2.9+time*1.7+u*3.+fbm(vec2(u*4.,z*.4))*3.)*.5;
+  float wv=w*.7+w2*.3;
+  vec3 deep=mix(vec3(.03,.22,.36),vec3(.07,.42,.5),smoothstep(0.,.45,d));
+  deep=mix(deep,vec3(.16,.2,.24),storm*.5+rain*.2);
+  vec2 rq=vec2(p.x+.012*wv*smoothstep(0.,.2,d),HZ+d*1.6+.01*wv);
+  vec4 r=cloudAt(rq,skyAt(rq,HZ),HZ,HZ+.28);
+  vec3 c=mix(deep*LIc(),r.rgb,mix(.7,.15,smoothstep(0.,.25,d)));
+  c*=.74+.45*wv*mix(.4,1.,smoothstep(0.,.2,d));
+  c+=vec3(.25,.4,.42)*smoothstep(.55,1.,wv)*smoothstep(0.,.15,d)*lightI*.35; // light through the crests
+  c=glints(c,p,cell,smoothstep(0.,.4,d));
+  if(rain>.05)c=rainRings(c,p);
+  float fo=smoothstep(.6-.12*sw,.92,wv)*smoothstep(.4-.08*sw,.7,noise(vec2(u*6.,z*.8+time*.3)))*smoothstep(.01,.08,d);
+  if(fo>.35)return vec4(mix(c,vec3(.9,.95,1.)*max(lightI,.35),fo),31.);
+  return vec4(c,6.);
+}
+vec4 surf(vec4 o,vec2 p){
+  float sw=.3+wind*.7+storm,b=baseY(p.x),near=faceX(p.y)-p.x;
+  float pulse=.5+.5*sin(time*1.4+p.y*40.+noise(vec2(p.x*20.,time))*3.);
+  if(p.y<b+.03&&p.y>b-.05&&near>-.01&&near<(.015+.03*sw)*pulse+.01*noise(vec2(p.y*60.,time*2.)))
+    return vec4(vec3(.92,.96,1.)*max(lightI,.35),31.);
+  float fl=noise(vec2(p.x*25.-time*.6,time*.3));
+  if(near<0.&&fl>.42&&abs(p.y-b+.018-.006*sin(p.x*40.+time*1.3))<(.004+.006*sw)*fl)return vec4(vec3(.9,.95,1.)*max(lightI,.35),31.); // broken surf along the foot
+  for(int i=0;i<8;i++){float fi=float(i),ph=fract(time*.3+h1(fi*3.7)),y0=.3+.02*h1(fi);
+    vec2 sp=vec2(faceX(y0)-.01-.05*h1(fi*1.3)*ph,y0+ph*(1.-ph)*3.*(.05+.09*sw));
+    float sd=length((p-sp)*vec2(1.,1.4)),sr=.004+.004*sw*(1.-ph);
+    if(sd<sr){o.rgb=mix(o.rgb,vec3(.9,.95,1.)*max(lightI,.35),(1.-ph*.6)*smoothstep(sr,sr*.3,sd));if(ph<.6)o.a=31.;}}
+  return o;
+}
+vec4 rocksFG(vec2 p){
+  float hw=hwf(),ry=.13*smoothstep(-hw*.05,-hw,p.x)+.05*fbm(vec2(p.x*9.,2.))-.015;
+  if(p.y>ry)return vec4(-1.);
+  float n=fbm(p*vec2(14.,18.)),wash=.5+.5*sin(time*1.1+p.x*6.);
+  if(p.y>ry-.02*wash*(.5+wind)&&noise(vec2(p.x*40.,time*2.))>.45)return vec4(vec3(.9,.95,1.)*max(lightI,.35),31.);
+  vec3 c=mix(vec3(.1,.1,.12),vec3(.36,.34,.33),n)*(.7+.5*smoothstep(ry-.03,ry,p.y));
+  c=mix(c,vec3(.93,.95,1.),snowG*smoothstep(ry-.02,ry,p.y));
+  return vec4(c*LIc(),27.);
+}
+vec4 sailboat(vec2 p){
+  float hw=hwf(),bx=-hw-.05+mod(time*.006,2.*hw+.1);
+  vec2 d=p-vec2(bx,HZ-.01);
+  if(storm>.5)return vec4(-1.);
+  if(d.y>-.004&&d.y<0.&&abs(d.x)<.014+d.y)return vec4(vec3(.3,.22,.18)*LIc(),22.);
+  if(d.y>=0.&&d.y<.03&&d.x>-.001&&d.x<.013*(1.-d.y/.03))return vec4(vec3(.95,.93,.88)*LIc(),22.);
+  return vec4(-1.);
+}
+// the lamp's beam: sweeps left and right, scatters in fog and rain, flares when it turns toward you
+vec4 beam(vec4 o,vec2 p){
+  float lamp=lampOn();
+  if(lamp<.05)return o;
+  float lx=lhX();vec2 d=p-vec2(lx,cliffTop(lx)-.006+.25+.024);
+  float a=time*.6,sx=sin(a),cz=cos(a),along=d.x*sign(sx),I=0.;
+  if(along>0.){float spread=.004+.06*along;I=exp(-pow((d.y+.015*along)/spread,2.))*exp(-along*(1.1-fog*.6))*sqrt(abs(sx))*(.45+fog*.8+rain*.3);}
+  float r=length(d*vec2(1.,1.2));
+  float tot=(I+exp(-r*30.)*.8+exp(-r*7.)*.6*pow(max(cz,0.),10.))*lamp;
+  o.rgb+=vec3(1.,.9,.68)*tot;
+  if(tot>.5&&(o.a==1.||o.a==2.||o.a==6.||o.a==21.||o.a==31.))o.a=tot>1.1?16.:21.;
+  return o;
+}
+void main(){
+  vec2 cell=floor(vUv*grid);
+  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
+  float cw=aspect/sc/grid.x,ch=1./sc/grid.y;
+  vec4 o;
+  if(p.y>=HZ){
+    o=starsAt(skyAt(p,HZ),cell);
+    if(p.y<farLand(p.x))o=vec4(mix(vec3(.12,.2,.2)*LIc(),hor*.8,.55),24.);
+    o=cloudAt(p,o,HZ,HZ+.28);
+  }else o=sea(p,cell);
+  vec4 t;
+  t=sailboat(p);if(t.a>0.)o=t;
+  t=cliff(p);if(t.a>0.)o=t;
+  o=surf(o,p);
+  t=cottage(p);if(t.a>0.)o=t;
+  t=lighthouse(p);if(t.a>0.)o=t;
+  o=smokeAt(o,p,chimney(),tone*1.1+night*.6+snowG);
+  t=rocksFG(p);if(t.a>0.)o=t;
+  o=birdsAt(o,p,cw,ch,HZ+.12);
+  o=weatherFx(o,p,cell,HZ,cw,ch);
+  o=beam(o,p);
+  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
+}
+`;
+
+// ---------- scene: cabin in a boreal valley under the northern lights ----------
+const BOREAL=KIT+`
+const float HZ=.42;
+float gSnow(){return clamp(max(snowG,smoothstep(.55,1.,tone)*.85),0.,1.);}
+float frozen(){return smoothstep(.8,1.,tone)*.95;}
+float riverC(float y){float t=clamp((HZ-y)/HZ,0.,1.),hw=hwf();return mix(-hw*.05,hw*.35,t)+.07*sin(y*11.+1.)*t+.03*sin(y*23.);}
+float riverW(float y){return .006+.16*pow(clamp((HZ-y)/HZ,0.,1.),1.3);}
+vec2 cabinPos(){float y=.24;return vec2(riverC(y)-riverW(y)-mix(.11,.16,kx()),y);}
+float pathX(float y){vec2 cb=cabinPos();return cb.x+.02+(cb.y-y)*.5+.04*sin(y*14.);}
+float m1(float x){return peaks(x,3.1,HZ+.05,.26+.1*kx(),1.3);}
+float m2(float x){return peaks(x,8.7,HZ+.02,.15,2.2);}
+float trees(float x){
+  float a=x/.014,c=floor(a),f=abs(fract(a)-.5)*2.,b=x/.011+3.,c2=floor(b),f2=abs(fract(b)-.5)*2.;
+  return HZ+.008+max(.07*(.45+.55*h1(c))*(1.-f),.07*(.35+.5*h1(c2+9.))*(1.-f2));
+}
+vec3 aurora(vec2 p){
+  float vis=night*(1.-cloud*.9)*(1.-fog*.7);
+  if(vis<.02||p.y<HZ+.05)return vec3(0.);
+  float x=p.x+.12*sin(p.x*2.1+time*.11)+.06*sin(p.x*5.3-time*.17);
+  float base=mix(HZ+.2,TOPY()*.62,.5)+.07*sin(x*3.+time*.13)+.03*sin(x*9.-time*.2);
+  float h=p.y-base;
+  float ray=.55+.45*pow(noise(vec2(x*38.,time*.25)),2.)+.25*noise(vec2(x*90.,time*.6));
+  float body=smoothstep(-.015,.01,h)*exp(-max(h,0.)*(5.5-2.*noise(vec2(x*4.,time*.1))))+exp(min(h,0.)*18.)*.22*step(h,0.);
+  float fold=.6+.4*sin(x*7.+time*.3+fbm(vec2(x*2.,time*.05))*4.);
+  vec3 col=mix(vec3(.15,1.,.55),vec3(.55,.25,.9),smoothstep(.02,.22,h));
+  col=mix(col,vec3(.9,.3,.6),smoothstep(.18,.35,h)*.5);
+  return col*body*ray*fold*vis*1.3;
+}
+vec3 treeCol(vec2 p){vec3 c=mix(vec3(.03,.14,.09),vec3(.08,.24,.14),noise(p*vec2(90.,40.)))*LIc();return mix(c,vec3(.85,.9,.98)*LIc()*.85,gSnow()*smoothstep(.55,.8,noise(p*vec2(70.,90.))));}
+// everything above the valley floor; also what the river mirrors
+vec4 upper(vec2 p,vec2 cell,bool refl){
+  vec4 o=skyAt(p,HZ);
+  vec3 au=aurora(p);o.rgb+=au;
+  if(!refl){o=starsAt(o,cell);if(max(au.g,au.b)>.22&&(o.a==1.||o.a==3.))o.a=30.;}
+  float a=m1(p.x),b=m2(p.x);
+  if(p.y<a)o=vec4(rockC(p,a,HZ,.45),24.);
+  if(p.y<b){float fo=smoothstep(.02,-.02,p.y-(HZ+.06+.04*noise(vec2(p.x*7.,2.))));o=vec4(mix(rockC(p,b,HZ,.22),treeCol(p),fo),27.);}
+  if(p.y<trees(p.x))o=vec4(mix(treeCol(p),hor*.7,.15),11.);
+  return cloudAt(p,o,HZ,HZ+.3);
+}
+vec4 ground(vec2 p,vec2 cell){
+  float gs=gSnow(),n=fbm(p*vec2(8.,14.));
+  vec3 g=mix(mix(vec3(.25,.35,.14),vec3(.45,.5,.22),n),vec3(.5,.42,.25),tone*.5);
+  float drift=.5+.5*sin(p.x*9.+p.y*30.+fbm(p*5.)*4.);
+  vec3 sn=mix(vec3(.88,.92,1.)*(.8+.2*n),mix(vec3(.55,.65,.85),zen*1.4,.4),smoothstep(.55,.15,drift)*.55); // blue drift shadows
+  vec3 c=mix(g,sn,gs)*LIc();
+  vec2 cb=cabinPos();
+  if(p.y<cb.y){float pd=abs(p.x-pathX(p.y)),pw=.008+.05*(cb.y-p.y);
+    if(pd<pw)c=mix(c,mix(vec3(.55,.5,.45),vec3(.7,.74,.82),gs)*LIc(),.6*smoothstep(pw,pw*.4,pd));
+    float fx=pathX(p.y)+pw+.02+.04*(cb.y-p.y),fy=fract(p.y*14.);
+    if(abs(p.x-fx)<.0035+.006*(cb.y-p.y)&&fy<.55)return vec4(vec3(.3,.2,.13)*LIc(),10.);}
+  if(noise(p*vec2(34.,70.))>.82&&noise(p*vec2(5.,9.))>.55&&p.y<HZ-.03)return vec4(mix(vec3(.25,.24,.23),vec3(.5,.48,.45),n)*LIc(),27.);
+  c+=vec3(1.,.7,.35)*exp(-length((p-cb+vec2(0.,.01))*vec2(1.,2.5))*14.)*night*.5;
+  c+=aurora(vec2(p.x,.8))*.08*gs;
+  if(gs>.5&&h2(cell+floor(time*3.))>.985)c+=vec3(.5)*(lightI*sunP.z+moonP.z*.4);
+  return vec4(c,gs>.5?15.:(fract(n*7.)<.5?7.:9.));
+}
+vec4 river(vec2 p,vec2 cell){
+  float rc=riverC(p.y),rw=riverW(p.y);
+  if(p.y>HZ||abs(p.x-rc)>rw+.004*noise(vec2(p.y*80.,1.)))return vec4(-1.);
+  float d=clamp((HZ-p.y)/.3,0.,1.),fr=frozen();
+  vec4 r=upper(vec2(p.x+.004*sin(p.y*140.+time*2.)*(1.-fr),2.*HZ-p.y),cell,true);
+  vec3 c=mix(mix(vec3(.03,.15,.2),vec3(.08,.28,.3),d)*LIc(),r.rgb,mix(.7,.4,d));
+  c=glints(c,p,cell,d);
+  if(rain>.05)c=rainRings(c,p);
+  float crack=smoothstep(.04,0.,abs(noise(p*vec2(30.,60.))-.5));
+  vec3 ice=mix(vec3(.75,.85,.92),vec3(.55,.7,.82),noise(p*vec2(10.,40.)))*LIc()*(1.-crack*.35)+r.rgb*.2;
+  c=mix(c,ice,fr);
+  c=mix(c,vec3(.9,.93,1.)*LIc()*.8,smoothstep(rw-.006,rw,abs(p.x-rc))*gSnow());
+  return vec4(c,fr>.5?15.:6.);
+}
+vec4 cabin(vec2 p){
+  vec2 cb=cabinPos();float W=.075,dx=p.x-cb.x,by=cb.y,gs=gSnow();
+  vec2 L=lightPos();float side=dx*sign(L.x-cb.x+.0001)>0.?1.:.72;
+  float wt=by+.055,ry=wt+.052*(1.-abs(dx)/(W+.018));
+  if(abs(p.x-cb.x+W*.55)<.007&&p.y>wt&&p.y<ry+.02)return vec4(vec3(.42,.4,.4)*LIc(),22.);
+  if(abs(dx)<W+.018&&p.y>=wt-.004&&p.y<ry+.01*gs)
+    return vec4(mix(vec3(.25,.17,.12)*side,vec3(.94,.96,1.)*(.8+.2*side),gs*smoothstep(-.3,.4,(p.y-wt)/(ry-wt+.001)))*LIc(),29.);
+  if(abs(dx)<W&&p.y>=by&&p.y<wt){
+    float gc=(dx+W)/(2.*W);
+    if((abs(gc-.22)<.08||abs(gc-.78)<.08)&&p.y>by+.016&&p.y<by+.04){
+      if(night>.2)return vec4(vec3(1.,.72,.34)*(.25+.75*night)*(.85+.15*sin(time*2.3+gc*9.)),16.);
+      return vec4(vec3(.12,.15,.2)*lightI,22.);}
+    if(abs(gc-.5)<.065&&p.y<by+.042)return vec4(vec3(.22,.13,.08)*LIc(),22.);
+    return vec4(mix(vec3(.38,.22,.12),vec3(.5,.3,.16),step(.5,fract(p.y*160.)))*side*LIc(),22.);
+  }
+  return vec4(-1.);
+}
+void main(){
+  vec2 cell=floor(vUv*grid);
+  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
+  float cw=aspect/sc/grid.x,ch=1./sc/grid.y,hw=hwf(),gs=gSnow();
+  vec4 o=p.y>=HZ?upper(p,cell,false):ground(p,cell),t;
+  t=river(p,cell);if(t.a>0.)o=t;
+  vec2 cb=cabinPos();
+  t=pineAt(p,cb.x-.12,cb.y+.005,.17,.035,gs);if(t.a>0.)o=t;
+  t=cabin(p);if(t.a>0.)o=t;
+  t=pineAt(p,cb.x+.11,cb.y-.01,.13,.03,gs);if(t.a>0.)o=t;
+  o=smokeAt(o,p,vec2(cb.x-.075*.55,cb.y+.055+.052*(1.-.041/.093)+.02),.4+tone*.8+night*.6+gs);
+  t=pineAt(p,hw*.93,.06,.46,.08,gs);if(t.a>0.)o=t;
+  t=pineAt(p,-hw*.92,.02,.6,.1,gs);if(t.a>0.)o=t;
+  t=pineAt(p,-hw*.72,.0,.34,.07,gs);if(t.a>0.)o=t;
+  o=birdsAt(o,p,cw,ch,HZ+.2);
+  o=weatherFx(o,p,cell,HZ,cw,ch);
+  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
+}
+`;
+
+// ---------- scene: temple lake with a torii, pagoda and cherry tree ----------
+const TEMPLE=KIT+`
+const float HZ=.47,TW=.33;
+float fujiX(){return -hwf()*.2;}
+float fuji(float x){float d=abs(x-fujiX());return HZ+.005+min(.33,.42*max(0.,1.-d/.62))+.006*noise(vec2(x*40.,3.));}
+float hill(float x,float k){return HZ-.01*k+(.02+.1*(1.-k*.35))*fbm(vec2(x*(2.+k*2.5)+k*7.,k*3.));}
+float shoreY(float x){float hw=hwf();return .17+.14*smoothstep(-hw*.15,-hw,x)+.02*fbm(vec2(x*10.,4.));}
+float pagX(){return mix(.14,.42,kx());}
+float toriiX(){return mix(-.07,-.12,kx());}
+float bloom(){return 1.-smoothstep(.75,.95,tone);}
+vec4 pagoda(vec2 p){
+  float px=pagX(),dx=p.x-px,y=HZ+.03;
+  vec2 L=lightPos();float side=dx*sign(L.x-px+.0001)>0.?1.:.75;
+  for(int i=0;i<5;i++){float fi=float(i);
+    float bw=.026-.003*fi,bh=.022-.002*fi,ew=bw+.016,rh=.011;
+    if(p.y>=y&&p.y<y+bh&&abs(dx)<bw){
+      float gc=fract((dx+bw)/(2.*bw)*3.);
+      if(gc>.35&&gc<.65&&p.y>y+bh*.3&&p.y<y+bh*.8){if(night>.3)return vec4(vec3(1.,.7,.35)*(.5+.5*night),16.);return vec4(vec3(.1,.08,.08)*lightI,22.);}
+      return vec4(vec3(.62,.15,.1)*side*LIc(),22.);}
+    y+=bh;
+    float lift=.007*pow(abs(dx)/ew,3.);
+    if(p.y>=y-.002+lift&&p.y<y+rh*(1.-abs(dx)/ew*.6)+lift*.3&&abs(dx)<ew){
+      vec3 c=mix(vec3(.16,.15,.17)*side,vec3(.94,.96,1.),snowG*.85);
+      if(p.y<y+.0035+lift)c=mix(c,vec3(.75,.6,.3),.6);
+      return vec4(c*LIc(),29.);}
+    y+=rh*.75;
+  }
+  if(abs(dx)<.0022&&p.y>=y&&p.y<y+.05)return vec4(vec3(.7,.58,.3)*LIc(),fract((p.y-y)*90.)<.4?22.:10.);
+  return vec4(-1.);
+}
+vec4 torii(vec2 p){
+  float tx=toriiX(),dx=p.x-tx,y=p.y-TW;
+  if(y<0.||y>.21)return vec4(-1.);
+  vec3 red=vec3(.85,.2,.1);
+  vec2 L=lightPos();float ls=sign(L.x-tx+.0001);
+  float po=.055-y*.04;
+  if(abs(abs(dx)-po)<.0055&&y<.18)return vec4(red*((dx-sign(dx)*po)*ls>0.?1.:.72)*LIc(),22.);
+  if(y>.125&&y<.135&&abs(dx)<.072)return vec4(red*.9*LIc(),22.);
+  if(y>.135&&y<.165&&abs(dx)<.006)return vec4(red*.8*LIc(),22.);
+  float up=.012*pow(abs(dx)/.09,2.5);
+  if(y>.165+up&&y<.176+up&&abs(dx)<.088)return vec4(red*LIc(),22.);
+  if(y>.176+up&&y<.19+up*1.4&&abs(dx)<.095)return vec4(mix(vec3(.08,.07,.08),vec3(.94,.96,1.),snowG*.8)*LIc(),29.);
+  return vec4(-1.);
+}
+// everything beyond the water; also what the lake mirrors
+vec4 beyond(vec2 p){
+  vec4 o=skyAt(p,HZ);
+  float f=fuji(p.x);
+  if(p.y<f){
+    float fy=(p.y-HZ)/(f-HZ+.001);
+    float sl=.62-snowG*.15-tone*.06+.1*(noise(vec2(p.x*45.,2.))-.5);
+    float streak=smoothstep(.55,.75,noise(vec2(p.x*60.,p.y*6.)));
+    vec3 c=mix(vec3(.3,.34,.48),vec3(.4,.42,.55),noise(p*vec2(30.,10.)));
+    c=mix(c,vec3(.93,.95,1.),smoothstep(sl,sl+.05,fy+streak*.12));
+    c*=LIc();
+    c+=vec3(1.,.45,.4)*sunP.z*smoothstep(.32,.02,elev)*smoothstep(-.12,.02,elev)*(1.-cloud*.8)*.35*fy;
+    o=vec4(mix(c,hor*.85,.42),24.);
+  }
+  for(int k=0;k<3;k++){float fk=float(k),hy=hill(p.x,fk);
+    if(p.y<hy){
+      vec3 g=mix(vec3(.12,.25,.18),vec3(.2,.34,.2),noise(p*vec2(80.,40.)*(1.+fk)))*(.8+.3*fbm(p*vec2(30.,20.)));
+      g=mix(g,vec3(.45,.2,.1),smoothstep(.4,.75,tone)*.5);
+      g=mix(g,vec3(.85,.88,.95),snowG*smoothstep(.5,.65,noise(p*vec2(60.,90.))));
+      vec3 c=mix(hor*.95,g*LIc(),.35+.3*fk);
+      c=mix(c,hor*.95+.04,exp(-(p.y-HZ+.01*fk)*40.)*.55*(1.-fk*.25)+fog*.25);
+      o=vec4(c,fk<1.5?24.:11.);}}
+  float ix=p.x-pagX();
+  if(p.y<HZ+.035-pow(ix/.17,2.)*.045+.008*noise(vec2(p.x*40.,6.))&&abs(ix)<.17)o=vec4(mix(vec3(.25,.25,.24),vec3(.1,.22,.12),smoothstep(.4,.6,noise(p*vec2(70.,40.))))*LIc(),27.);
+  vec4 t=pagoda(p);if(t.a>0.)o=t;
+  t=pineAt(p,pagX()-.07,HZ+.02,.08,.025,snowG);if(t.a>0.)o=t;
+  t=pineAt(p,pagX()+.075,HZ+.015,.065,.02,snowG);if(t.a>0.)o=t;
+  return o; // clouds are added over the sky only: the mist band mirrored in the lake read as a grey wall
+}
+vec4 lake(vec2 p,vec2 cell){
+  float d=clamp((HZ-p.y)/.3,0.,1.);
+  float rip=(.002+.006*wind)*(1.+d*2.)*sin(p.x*50.+time*1.5+p.y*90.)+.002*sin(p.x*13.-time);
+  vec2 q=vec2(p.x+(.004+.012*d)*sin(p.y*120.+time*2.)+.01*d*(fbm(p*vec2(8.,60.)+time*.2)-.5),2.*HZ-p.y+rip);
+  vec4 r=beyond(q);
+  if(p.y<TW){vec4 tr=torii(vec2(q.x,2.*TW-p.y+rip));if(tr.a>0.)r=tr;}
+  vec3 c=mix(mix(vec3(.05,.22,.3),vec3(.08,.33,.36),d)*LIc(),r.rgb,mix(.78,.22,smoothstep(0.,.8,d))*(1.-rain*.35));
+  if(r.a==16.)c=mix(c,r.rgb,.7);
+  c*=.86+.14*sin(p.y*300.+fbm(p*vec2(5.,40.)+time*.25)*6.);
+  c=glints(c,p,cell,d);
+  if(rain>.05)c=rainRings(c,p);
+  return vec4(c,6.);
+}
+vec4 shore(vec2 p){
+  float sy=shoreY(p.x);
+  if(p.y>sy)return vec4(-1.);
+  float n=fbm(p*vec2(10.,18.)),stone=smoothstep(.64,.7,noise(p*vec2(45.,65.)));
+  vec3 g=mix(mix(vec3(.2,.38,.14),vec3(.42,.55,.22),n),vec3(.5,.42,.22),tone*.45);
+  vec3 c=mix(g,vec3(.5,.52,.46)*(.8+.3*n),stone*.8)*(.75+.35*smoothstep(sy-.12,sy,p.y));
+  c=mix(c,vec3(.92,.95,1.)*(.8+.2*n),snowG);
+  if(p.y>sy-.008)c=mix(c,vec3(.6,.6,.58),.5);
+  return vec4(c*LIc(),snowG>.5?15.:(stone>.5?27.:(fract(n*9.)<.5?7.:8.)));
+}
+vec4 lantern(vec2 p){
+  float lx=-hwf()*.45,by=shoreY(lx)-.012,dx=p.x-lx,y=p.y-by;
+  if(y<0.||y>.12)return vec4(-1.);
+  vec3 st=vec3(.55,.55,.52);
+  vec2 L=lightPos();float s=dx*sign(L.x-lx+.0001)>0.?1.:.75;
+  float lit=clamp(night*1.4,0.,1.);
+  if(y<.012&&abs(dx)<.02)return vec4(st*.85*s*LIc(),27.);
+  if(y<.05&&abs(dx)<.007)return vec4(st*s*LIc(),27.);
+  if(y<.058&&abs(dx)<.016)return vec4(st*s*LIc(),27.);
+  if(y<.085&&abs(dx)<.013){
+    if(abs(dx)<.007&&y>.063&&y<.08){if(lit>.15)return vec4(vec3(1.,.72,.3)*(.4+.6*lit)*(.9+.1*sin(time*3.)),16.);return vec4(vec3(.08)*lightI,22.);}
+    return vec4(st*s*LIc(),27.);}
+  if(y>=.085&&y<.1&&abs(dx)<.024*(1.-(y-.085)/.03)+.004*step(y,.089))return vec4(mix(st*.75,vec3(.94,.96,1.),snowG*.8)*s*LIc(),29.);
+  if(y<.11&&abs(dx)<.004)return vec4(st*s*LIc(),27.);
+  return vec4(-1.);
+}
+vec4 cherry(vec2 p){
+  float hw=hwf(),k=kx(),r=mix(.12,.17,k);
+  vec2 c0=vec2(-hw*.72,.64+.04*k),a=vec2(-hw*.9,shoreY(-hw*.9)-.02),m=vec2(-hw*.78,.45);
+  float bark=min(sdSeg(p,a,m)-.012,sdSeg(p,m,c0+vec2(.03,-.04))-.007);
+  bark=min(bark,sdSeg(p,m+vec2(0.,.04),c0+vec2(-.08,.02))-.005);
+  bark=min(bark,sdSeg(p,c0+vec2(.02,-.03),c0+vec2(.12,.03))-.004);
+  vec2 fl=vec2(fbm(p*12.+vec2(time*.3,0.)),fbm(p*12.+vec2(0.,time*.25)))-.5;
+  vec2 q=p-c0+fl*.015*(.4+wind);
+  float d=length(q*vec2(.8,1.15))-r+(fbm(q*24.)-.5)*.07;
+  if(d<0.&&fbm(q*40.+3.)<.2+.75*bloom()){
+    vec2 L=lightPos();float lit=.5+.5*dot(normalize(q+.0001),normalize(L-c0));
+    float cl=fbm(q*20.+vec2(0.,time*.1));
+    vec3 c=mix(mix(vec3(1.,.62,.75),vec3(1.,.85,.9),cl),mix(vec3(.95,.35,.12),vec3(.75,.12,.08),cl),smoothstep(.35,.7,tone))*(.45+.55*lit)*(.75+.4*cl);
+    c=mix(c,vec3(.94,.96,1.)*(.7+.3*lit),snowG*smoothstep(.1,.7,normalize(q+.0001).y));
+    return vec4(c*LIc(),12.);}
+  if(bark<0.)return vec4(vec3(.22,.14,.12)*LIc(),10.);
+  float tw=abs(noise(q*vec2(26.,22.))-.5)+abs(noise(q*vec2(9.,11.)+4.)-.5)*.5; // bare twigs, lacy as the blossom thins
+  if(d<.02&&tw<.085*(1.-bloom()*.8)*(1.-smoothstep(-.05,.02,d)*.5))return vec4(mix(vec3(.25,.17,.14),vec3(.94,.96,1.),snowG*.7)*LIc(),10.);
+  return vec4(-1.);
+}
+void main(){
+  vec2 cell=floor(vUv*grid);
+  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
+  float cw=aspect/sc/grid.x,ch=1./sc/grid.y,hw=hwf();
+  vec4 o=p.y>=HZ?cloudAt(p,starsAt(beyond(p),cell),HZ,HZ+.24):lake(p,cell),t;
+  t=torii(p);if(t.a>0.)o=t;
+  if(night>.3&&storm<.3&&p.y<HZ){for(int i=0;i<6;i++){float fi=float(i); // floating lanterns
+    vec2 lp=vec2(mod(h1(fi*2.7)*2.*hw+time*.004*(1.+h1(fi)),2.*hw)-hw,HZ-.03-.12*h1(fi*5.1));
+    if(lp.y<shoreY(lp.x)+.01)continue;
+    vec2 dd=abs(p-lp)/vec2(cw,ch);
+    if(dd.x<.6&&dd.y<.6)o=vec4(vec3(1.,.7,.32)*(.6+.4*night),16.);
+    else if(dd.x<.6&&abs(p.y-lp.y+ch*1.6)<ch*.8)o=vec4(mix(o.rgb,vec3(1.,.62,.28),.55*night),6.);}}
+  t=shore(p);if(t.a>0.)o=t;
+  t=lantern(p);if(t.a>0.)o=t;
+  t=cherry(p);if(t.a>0.)o=t;
+  float pa=.7*bloom()*(1.-smoothstep(.35,.6,tone))*(1.-rain*.6)*(1.-snow);
+  if(pa>.05){for(int i=0;i<10;i++){float fi=float(i);if(fi>=pa*10.)break; // drifting petals
+    float life=fract(time*.045*(1.+wind)+h1(fi*5.3));
+    vec2 lp=vec2(-hw*.75+.2*h1(fi*2.7)+life*(.12+.4*wind)*(1.+h1(fi))+.03*sin(time*2.+fi*4.),.66-life*.45);
+    vec2 dd=abs(p-lp)/vec2(cw,ch);
+    if(dd.x<.55&&dd.y<.55)o=vec4(vec3(1.,.7,.8)*max(lightI,.5)*1.1,23.);}}
+  o=birdsAt(o,p,cw,ch,HZ+.2);
+  o=weatherFx(o,p,cell,HZ,cw,ch);
+  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
+}
+`;
+
+// ---------- scene: a city street seen through a rainy window ----------
+const CITY=KIT+`
+const float HZ=.32,SILL=.13;
+float transom(){return TOPY()*.62;}
+float interior(){return night;} // the room lamp is on after dark
+vec4 building(vec2 p){
+  float bw=.19,bid=floor(p.x/bw+50.),bx=fract(p.x/bw+50.);
+  if(bx<.04||p.y<HZ)return vec4(-1.);
+  float top=HZ+.24+.3*h1(bid*2.3)+.1*step(.75,h1(bid*5.1));
+  vec2 L=lightPos();float side=mix(.82,1.,step(0.,(bx-.5)*sign(L.x-p.x+.0001)));
+  if(p.y>top+.012){
+    float wt=step(.5,h1(bid*7.));
+    if(wt>.5&&bx>.25&&bx<.5&&p.y<top+.07){
+      if(p.y>top+.035)return vec4(vec3(.35,.25,.18)*side*LIc(),22.);
+      if(abs(fract((bx-.25)/.25*2.)-.5)>.38)return vec4(vec3(.15)*LIc(),10.);}
+    if(h1(bid*9.)>.55&&abs(bx-.82)<.008&&p.y<top+.12){
+      if(p.y>top+.112&&night>.3&&fract(time*.5+bid)<.5)return vec4(vec3(1.,.15,.1),16.);
+      return vec4(vec3(.2)*LIc(),10.);}
+    return vec4(-1.);
+  }
+  if(p.y>=top)return vec4(vec3(.18,.17,.19)*LIc(),29.);
+  float pk=h1(bid*3.);
+  vec3 fac=pk<.3?vec3(.55,.25,.18):pk<.55?vec3(.75,.68,.55):pk<.8?vec3(.35,.38,.42):vec3(.25,.42,.42);
+  fac*=.85+.15*noise(p*vec2(200.,40.));
+  if(h1(bid*9.)>.6&&bx>.84&&bx<.95&&p.y>HZ+.1&&p.y<HZ+.24){ // neon sign
+    float on=step(.06,fract(sin(floor(time*7.)+bid*3.)*437.5))*mix(.55,1.,night);
+    vec3 nc=h1(bid*4.)>.5?vec3(1.,.25,.6):vec3(.2,.9,1.);
+    float letter=step(.45,h2(vec2(floor(bx*90.),floor(p.y*70.))));
+    if(bx<.855||bx>.935||p.y<HZ+.105||p.y>HZ+.235)return vec4(nc*.8*on,16.);
+    return letter>.5?vec4(nc*on,16.):vec4(vec3(.05,.04,.06),22.);}
+  if(p.y<HZ+.05){ // shopfront and awning
+    if(p.y>HZ+.036)return vec4(mix(vec3(.75,.15,.12),vec3(.9,.88,.82),step(.5,fract(bx*14.)))*LIc(),29.);
+    if(bx>.12&&bx<.88&&p.y>HZ+.006)return vec4(mix(vec3(.25,.3,.32)*LIc(),vec3(1.,.82,.5)*.85,.25+.75*night),night>.3?16.:22.);
+    return vec4(fac*.7*side*LIc(),22.);}
+  float fx=fract(bx*7.),fy=fract((p.y-HZ)/.045),flo=floor((p.y-HZ)/.045),wc=floor(bx*7.);
+  if(fx>.22&&fx<.78&&fy>.25&&fy<.8){
+    float hs=h2(vec2(bid*13.+wc,flo));
+    float on=step(.5,hs)*smoothstep(.1,.6,night)+step(.93,hs)*.6;
+    if(h2(vec2(bid+wc,flo+9.))>.9)on*=.6+.4*sin(time*7.+hs*20.);
+    if(on>.3)return vec4(mix(vec3(1.,.78,.45),vec3(.7,.85,1.),step(.8,h2(vec2(wc,flo+bid))))*(.6+.4*on),16.);
+    return vec4(mix(vec3(.08,.09,.11),hor*.55+zen*.15,.55*lightI)*(.8+.4*fy),22.);}
+  return vec4(fac*side*LIc(),22.);
+}
+vec4 street(vec2 p,vec2 cell){
+  float wet=clamp(max(rain,storm)*.9+snowG*.3,0.,1.);
+  vec3 c;
+  if(p.y>HZ-.03)return vec4(mix(vec3(.45,.44,.42),vec3(.92,.94,1.),snowG*.8)*LIc(),22.);
+  if(p.y<.17)return vec4(mix(vec3(.4,.39,.37),vec3(.92,.94,1.),snowG*.8)*LIc(),22.);
+  c=mix(vec3(.16,.16,.18),vec3(.9,.92,.98),snowG*.7*(.7+.3*step(.5,fract(p.y*60.))))*LIc();
+  if(abs(p.y-.208)<.003&&fract(p.x*6.)<.5)c=mix(vec3(.85,.75,.3)*LIc(),c,snowG);
+  if(wet>.05){
+    vec2 q=vec2(p.x+.003*sin(p.y*200.+time*3.),2.*HZ-p.y+.01*noise(vec2(p.x*30.,p.y*80.)));
+    vec4 r=building(q);vec3 rc=r.a>0.?r.rgb:skyAt(q,HZ).rgb;
+    c=mix(c,rc,wet*(r.a==16.?.75:.4));}
+  return vec4(c,6.);
+}
+vec4 traffic(vec2 p){
+  float hw=hwf(),tx=mod(time*.07,2.*hw+1.4)-hw-.7;
+  if(p.x>tx&&p.x<tx+.55&&p.y>.212&&p.y<.29){ // tram
+    float u=(p.x-tx)/.55;
+    if(p.y>.245&&p.y<.275&&fract(u*9.)>.15)return night>.3?vec4(vec3(1.,.88,.6),16.):vec4(mix(vec3(.15,.2,.25),zen,.4)*lightI,22.);
+    if(u>.985&&p.y<.23&&(night>.3||rain>.3))return vec4(vec3(1.,.95,.8),16.);
+    return vec4(mix(vec3(.9,.75,.15),vec3(.8,.15,.1),step(p.y,.235))*LIc(),22.);}
+  if(p.y>=.29&&p.y<.36&&abs(p.x-tx-.27)<.07*(1.-(p.y-.29)/.07)&&abs(abs(p.x-tx-.27)-.07*(1.-(p.y-.29)/.07))<.004)return vec4(vec3(.2)*LIc(),10.);
+  if(abs(p.y-.36)<.002)return vec4(vec3(.15)*LIc(),10.); // overhead wire
+  for(int i=0;i<2;i++){float fi=float(i),cx=hw+.2-mod(time*.12+fi*.9,2.*hw+.6);
+    if(p.x>cx&&p.x<cx+.09&&p.y>.174&&p.y<.204){
+      if(p.x<cx+.008&&p.y<.189&&(night>.3||rain>.3))return vec4(vec3(1.,.95,.75),16.);
+      if(p.x>cx+.084&&p.y<.189&&night>.3)return vec4(vec3(1.,.1,.05),16.);
+      return vec4(mix(vec3(.15,.3,.6),vec3(.7,.7,.72),h1(fi))*LIc()*(p.y>.194?.7:1.),22.);}}
+  float lp=fract(p.x/.32+.2)*.32; // street lamps on the far kerb
+  if(abs(lp-.16)<.003&&p.y>HZ-.025&&p.y<HZ+.075)return vec4(vec3(.15)*LIc(),10.);
+  if(abs(lp-.16)<.009&&p.y>=HZ+.075&&p.y<HZ+.085){float on=clamp(night*1.3+fog+storm,0.,1.);return on>.2?vec4(vec3(1.,.82,.5)*on,16.):vec4(vec3(.3)*LIc(),22.);}
+  return vec4(-1.);
+}
+vec4 outside(vec2 p,vec2 cell){
+  vec4 o;
+  if(p.y>=HZ){
+    o=cloudAt(p,starsAt(skyAt(p,HZ),cell),HZ,HZ+.55);
+    float fc=floor(p.x/.045+40.),fh=HZ+.1+.22*pow(h1(fc*1.7),2.);
+    if(p.y<fh){o=vec4(mix(hor*.75,vec3(.2,.22,.28)*LIc(),.4),24.);
+      if(night>.3&&h2(vec2(floor(p.x*160.),floor(p.y*150.)))>.8)o=vec4(vec3(1.,.8,.5)*.55*night,3.);}
+    vec4 b=building(p);if(b.a>0.)o=b;
+  }else o=street(p,cell);
+  vec4 t=traffic(p);if(t.a>0.)o=t;
+  return o;
+}
+vec4 glass(vec4 o,vec2 p,vec2 cell){
+  float wet=max(rain,storm*.8);
+  float mist=clamp(fog*.8+smoothstep(.7,1.,tone)*.35,0.,1.);
+  o.rgb=mix(o.rgb,vec3(.55,.6,.66)*lightI+vec3(1.,.75,.45)*.12*interior(),mist*.45);
+  if(mist>.3&&h2(cell+.5)<mist*.5&&o.a!=16.)o.a=21.;
+  if(snowG>.02){float sy=SILL+snowG*(.018+.02*noise(vec2(p.x*20.,1.))+.03*smoothstep(.06,0.,min(abs(p.x)-.009,hwf()-.04-abs(p.x))));
+    if(p.y<sy)return vec4(vec3(.92,.95,1.)*max(lightI,.5),15.);}
+  if(wet>.05){
+    vec2 g=p*vec2(55.,35.);vec2 id=floor(g),f=fract(g)-.5;
+    if(h2(id)<wet*.35&&length(f*vec2(1.,1.3))<.18+.2*h2(id+3.)){o.rgb=o.rgb*1.4+vec3(.08,.1,.12)*lightI;o.a=31.;}
+    float col=floor(cell.x/3.);
+    if(h1(col)<wet*.3&&mod(cell.x,3.)<1.){float head=fract(-time*(.05+.08*h1(col+1.))+h1(col+2.))*TOPY();
+      if(p.y>head&&p.y<head+.1){o.rgb=o.rgb*1.3+vec3(.1,.12,.15)*lightI;o.a=7.;}
+      if(abs(p.y-head)<.006)o=vec4(o.rgb*1.5+.1,31.);}
+  }
+  return o;
+}
+vec4 frame(vec2 p){
+  float hw=hwf(),T=TOPY();
+  vec3 room=mix(lightC*lightI*.7,vec3(1.,.72,.42)*.75,interior());
+  if(p.y<SILL){
+    if(p.y>SILL-.018)return vec4(mix(vec3(.5,.34,.2),vec3(.62,.44,.26),noise(vec2(p.x*3.,p.y*200.)))*room,22.);
+    return vec4(vec3(.3,.2,.12)*(.8+.2*noise(vec2(p.x*60.,p.y*5.)))*room,10.);}
+  float ex=min(hw-abs(p.x),T-p.y),m=min(abs(p.x),abs(p.y-transom()));
+  if(ex<.035||m<.009){
+    float edge=ex<.035?smoothstep(.035,.028,ex):smoothstep(.009,.004,m);
+    vec3 w=mix(vec3(.28,.18,.1),vec3(.42,.28,.16),noise(m<.009&&abs(p.x)<.009?vec2(p.x*90.,p.y*4.):vec2(p.x*4.,p.y*90.)));
+    return vec4(w*room*(.75+.35*(1.-edge)),10.);}
+  return vec4(-1.);
+}
+vec4 sillThings(vec2 p){
+  float hw=hwf(),px=-hw*.55,mx=hw*.5;
+  vec3 room=mix(lightC*lightI*.75,vec3(1.,.72,.42)*.8,interior());
+  if(p.y>=SILL&&p.y<SILL+.06&&abs(p.x-px)<.022+.006*(p.y-SILL)/.06)return vec4(vec3(.72,.36,.2)*(.8+.3*step(SILL+.05,p.y))*room,22.);
+  vec2 q=p-vec2(px,SILL+.11);
+  float lv=length(q*vec2(1.,1.2))-.06+(fbm(q*30.+vec2(time*.2,0.))-.5)*.05;
+  if(lv<0.&&fbm(q*45.)>.32)return vec4(mix(vec3(.12,.35,.12),vec3(.35,.6,.2),fbm(q*20.))*room,11.);
+  if(abs(p.x-px)<.003&&p.y>SILL+.05&&p.y<SILL+.08)return vec4(vec3(.2,.35,.15)*room,10.);
+  if(p.y>=SILL&&p.y<SILL+.05&&abs(p.x-mx)<.018)return vec4(vec3(.85,.82,.75)*(.75+.35*smoothstep(-.018,.018,p.x-mx))*room,22.);
+  if(p.y>=SILL+.01&&p.y<SILL+.04&&abs(p.x-mx-.024)<.008&&abs(p.x-mx-.024)>.003)return vec4(vec3(.85,.82,.75)*room,22.);
+  return vec4(-1.);
+}
+void main(){
+  vec2 cell=floor(vUv*grid);
+  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
+  float cw=aspect/sc/grid.x,ch=1./sc/grid.y;
+  vec4 o=outside(p,cell);
+  o=birdsAt(o,p,cw,ch,HZ+.4);
+  o=weatherFx(o,p,cell,HZ,cw,ch);
+  o=glass(o,p,cell);
+  vec4 t=frame(p);if(t.a>0.)o=t;
+  t=sillThings(p);if(t.a>0.)o=t;
+  o=smokeAt(o,p,vec2(hwf()*.5,SILL+.05),.55+tone*.4);
+  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
+}
+`;
+const SCENES={alpine:{l:'Alpine',f:ALPINE,hz:.66},coast:{l:'Lighthouse',f:COAST,hz:.5},boreal:{l:'Aurora',f:BOREAL,hz:.42},temple:{l:'Temple',f:TEMPLE,hz:.47},city:{l:'City',f:CITY,hz:.3}};
+
 // ---------- pass 2: turn each cell into a glyph, with outlines and glow ----------
 const GLYPH=`precision highp float;
 varying vec2 vUv;
@@ -494,6 +1195,7 @@ void main(){
   if(code==2.&&hs>.35+.8*v)gi=0.;
   if(code==24.&&hs>.25+.6*v)gi=0.;
   if(code==28.&&hs>.3+.7*v)gi=0.;
+  if(code==30.&&hs>.25+.75*v)gi=0.;
   if(code==6.&&hs>.35+.8*v)gi=0.;
   float a=texture2D(tG,vec2((gi+l.x)/nG,l.y)).a;
   vec3 c=col*mix(1.,expo,.45)*1.6;
@@ -507,7 +1209,10 @@ void main(){
   gl_FragColor=vec4((mix(bgc,fg,a)+bl*.09*(.6+.4*spot)+c*.12*selfGlow*spot)*vig,1.);
 }`;
 
-const sceneMat=new THREE.ShaderMaterial({uniforms:U,vertexShader:V,fragmentShader:SCENE,depthTest:false,depthWrite:false});
+const qs=new URLSearchParams(location.search);
+let scn=qs.get('scene');try{if(!SCENES[scn])scn=localStorage.getItem('wg-scene')}catch(e){}
+if(!SCENES[scn])scn='alpine';
+const sceneMat=new THREE.ShaderMaterial({uniforms:U,vertexShader:V,fragmentShader:SCENES[scn].f,depthTest:false,depthWrite:false});
 const GU={tS:{value:rt.texture},tG:{value:null},tP:{value:poolTex},grid:U.grid,nG:{value:95},nP:{value:NP},expo:{value:1},slant:U.slant};
 const glyphMat=new THREE.ShaderMaterial({uniforms:GU,vertexShader:V,fragmentShader:GLYPH,depthTest:false,depthWrite:false});
 const quad=new THREE.PlaneGeometry(2,2),cam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
@@ -519,7 +1224,7 @@ let halfW=.5,portrait=false;
 function resize(){
   const w=innerWidth,h=innerHeight,d=Math.min(devicePixelRatio,2);R.setSize(w,h,false);
   portrait=w/h<.85;
-  const fs=Math.max(6,Math.min(12,w/(portrait?112:200)/.6));
+  const fs=Math.max(4,Math.min(12,w/(portrait?160:280)/.6));
   const mc=document.createElement('canvas').getContext('2d');mc.font=`700 ${fs}px ${FONT}`;
   const cw=mc.measureText('M').width,lh=fs*1.16;
   const cols=Math.floor(w/cw),rows=Math.floor(h/lh);
@@ -579,8 +1284,9 @@ function step(t,dt){
   U.lightI.value=li;U.night.value=night;U.elev.value=e;
   const sx=(-.85+1.7*cur.prog)*halfW;
   const topY=1/U.sc.value;
-  U.sunP.value.set(sx,.62+Math.max(e,-.15)*(topY-.64)*.95,sstep(-.14,.04,e));
-  U.moonP.value.set((-.85+1.7*(1-cur.prog))*halfW,.72+Math.max(-e,0)*(topY-.72)*.75,1-sstep(-.12,.02,e));
+  const hz=SCENES[scn].hz;
+  U.sunP.value.set(sx,hz-.04+Math.max(e,-.15)*(topY-hz+.02)*.95,sstep(-.14,.04,e));
+  U.moonP.value.set((-.85+1.7*(1-cur.prog))*halfW,hz+.06+Math.max(-e,0)*(topY-hz-.06)*.75,1-sstep(-.12,.02,e));
   U.bfly.value=cur.bfly;
   for(const key of['cloud','rain','snow','fog','storm','wind','snowG','tone','ffly','leafA'])U[key].value=cur[key];
   U.flash.value=flash;U.slant.value=cur.wind*.7;U.time.value=t;
@@ -593,7 +1299,7 @@ function step(t,dt){
     b.value.set(bx,my-.04-.08*(.5+.5*Math.sin(t*.33+s))+.02*Math.sin(t*3.1+s),Math.sin(t*15+s*5)>0?1:0)});
 }
 let last=performance.now();
-function loop(now){requestAnimationFrame(loop);const t=now/1000,dt=Math.min(.05,(now-last)/1000);last=now;
+function loop(now){requestAnimationFrame(loop);const t=now/1000,dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;
   step(t,dt);
   R.setRenderTarget(rt);R.render(S1,cam);R.setRenderTarget(null);R.render(S2,cam)}
 requestAnimationFrame(loop);
@@ -601,7 +1307,6 @@ requestAnimationFrame(loop);
 // ---------- data ----------
 const DEF={name:'Fulda',country:'Germany',lat:50.5558,lon:9.6808};
 let city=null;
-const qs=new URLSearchParams(location.search);
 if(qs.get('lat')&&qs.get('lon'))city={name:qs.get('city')||'My city',country:'',lat:+qs.get('lat'),lon:+qs.get('lon')};
 if(!city){try{city=JSON.parse(localStorage.getItem('wg-city'))}catch(e){}}
 const firstRun=!city;if(!city)city=DEF;
@@ -634,6 +1339,13 @@ function tagText(){
 chips.forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.k;preview=k=='live'?null:k;if(k=='live'){todMode=0;$('tod').textContent='Time: live'}
   chips.forEach(x=>x.classList.toggle('on',x===b));tagText()}));
 $('tod').addEventListener('click',()=>{todMode=(todMode+1)%4;$('tod').textContent='Time: '+(todMode?TOD[todMode].l:'live');tagText()});
+const scnLabel=()=>{$('scn').textContent='Scene: '+SCENES[scn].l};scnLabel();
+$('scn').addEventListener('click',()=>{const ks=Object.keys(SCENES);scn=ks[(ks.indexOf(scn)+1)%ks.length];
+  sceneMat.fragmentShader=SCENES[scn].f;sceneMat.needsUpdate=true;scnLabel();
+  try{localStorage.setItem('wg-scene',scn)}catch(e){}
+  if(qs.has('scene')){qs.set('scene',scn);history.replaceState(null,'','?'+qs)}});
+// ?wx=rain&tod=night open straight into a preview (handy for comparing scenes and for screenshots)
+{const c=chips.find(b=>b.dataset.k==qs.get('wx'));if(c)c.click();const t=['','day','dusk','night'].indexOf(qs.get('tod'));if(t>0){todMode=t;$('tod').textContent='Time: '+TOD[t].l;tagText()}}
 
 // ---------- city picker ----------
 const pick=$('pick'),q=$('q'),res=$('res');
@@ -655,7 +1367,7 @@ q.addEventListener('input',()=>{clearTimeout(tm);const v=q.value.trim();if(v.len
       li.append(b);res.append(li)});
   }catch(e){res.innerHTML=''}},300)});
 $('share').addEventListener('click',async()=>{
-  const u=`${location.origin}${location.pathname}?city=${encodeURIComponent(city.name)}&lat=${city.lat}&lon=${city.lon}`;
+  const u=`${location.origin}${location.pathname}?city=${encodeURIComponent(city.name)}&lat=${city.lat}&lon=${city.lon}&scene=${scn}`;
   try{await navigator.clipboard.writeText(u);$('note').textContent='Link copied. Friends who open it see '+city.name+'.'}
   catch(e){const s=$('shareTxt');s.value=u;s.style.display='block';s.select();$('note').textContent='Copy this link:'}});
 if(firstRun)open();
