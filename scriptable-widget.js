@@ -7,7 +7,7 @@
 
 const APP_URL = "https://weather.tusharyadav.dev/";
 const CITY = (args.widgetParameter || "").trim() || "Fulda";
-// Glyph size per widget family. Each cell costs one tile and one glyph draw (~3-9k calls in all);
+// Glyph size per widget family. Each cell costs one tile and one glyph draw (~4k small, ~7.5k medium, ~11k large);
 // ponytail: raise these if a widget fails to render in time, lower them for finer detail.
 const FONT_PT = { small: 4.2, medium: 4.5, large: 5.5 };
 
