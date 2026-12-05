@@ -1,0 +1,16 @@
+# Weather Globe. Lives on the VPS as /root/edge/sites/weather.caddyfile; the edge stack
+# bind-mounts the host's /var/www/weather at the same path, and deploy.sh copies the app there.
+
+weather.tusharyadav.dev {
+	root * /var/www/weather
+	encode zstd gzip
+	file_server
+
+	# ponytail: no fingerprinted assets, so everything revalidates (ETag makes that a 304)
+	header Cache-Control "no-cache"
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
