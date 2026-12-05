@@ -132,8 +132,7 @@ const POOLS=[
  '.:;!|il1I|H#',           // 27 rock
  ' ..:;~-~=+~*',           // 28 chimney smoke
  '._-=_=-~=#=#',           // 29 roofs
- ' .\':;!|i|!I|',          // 30 aurora rays
- ' .,:;~*oO0@@'            // 31 sea foam, spray, drops on glass
+ ' .,:;~*oO0@@'            // 30 sea foam and spray
 ];
 const NP=POOLS.length;
 
@@ -686,27 +685,27 @@ vec4 sea(vec2 p,vec2 cell){
   c=glints(c,p,cell,smoothstep(0.,.4,d));
   if(rain>.05)c=rainRings(c,p);
   float fo=smoothstep(.6-.12*sw,.92,wv)*smoothstep(.4-.08*sw,.7,noise(vec2(u*6.,z*.8+time*.3)))*smoothstep(.01,.08,d);
-  if(fo>.35)return vec4(mix(c,vec3(.9,.95,1.)*max(lightI,.35),fo),31.);
+  if(fo>.35)return vec4(mix(c,vec3(.9,.95,1.)*max(lightI,.35),fo),30.);
   return vec4(c,6.);
 }
 vec4 surf(vec4 o,vec2 p){
   float sw=.3+wind*.7+storm,b=baseY(p.x),near=faceX(p.y)-p.x;
   float pulse=.5+.5*sin(time*1.4+p.y*40.+noise(vec2(p.x*20.,time))*3.);
   if(p.y<b+.03&&p.y>b-.05&&near>-.01&&near<(.015+.03*sw)*pulse+.01*noise(vec2(p.y*60.,time*2.)))
-    return vec4(vec3(.92,.96,1.)*max(lightI,.35),31.);
+    return vec4(vec3(.92,.96,1.)*max(lightI,.35),30.);
   float fl=noise(vec2(p.x*25.-time*.6,time*.3));
-  if(near<0.&&fl>.42&&abs(p.y-b+.018-.006*sin(p.x*40.+time*1.3))<(.004+.006*sw)*fl)return vec4(vec3(.9,.95,1.)*max(lightI,.35),31.); // broken surf along the foot
+  if(near<0.&&fl>.42&&abs(p.y-b+.018-.006*sin(p.x*40.+time*1.3))<(.004+.006*sw)*fl)return vec4(vec3(.9,.95,1.)*max(lightI,.35),30.); // broken surf along the foot
   for(int i=0;i<8;i++){float fi=float(i),ph=fract(time*.3+h1(fi*3.7)),y0=.3+.02*h1(fi);
     vec2 sp=vec2(faceX(y0)-.01-.05*h1(fi*1.3)*ph,y0+ph*(1.-ph)*3.*(.05+.09*sw));
     float sd=length((p-sp)*vec2(1.,1.4)),sr=.004+.004*sw*(1.-ph);
-    if(sd<sr){o.rgb=mix(o.rgb,vec3(.9,.95,1.)*max(lightI,.35),(1.-ph*.6)*smoothstep(sr,sr*.3,sd));if(ph<.6)o.a=31.;}}
+    if(sd<sr){o.rgb=mix(o.rgb,vec3(.9,.95,1.)*max(lightI,.35),(1.-ph*.6)*smoothstep(sr,sr*.3,sd));if(ph<.6)o.a=30.;}}
   return o;
 }
 vec4 rocksFG(vec2 p){
   float hw=hwf(),ry=.13*smoothstep(-hw*.05,-hw,p.x)+.05*fbm(vec2(p.x*9.,2.))-.015;
   if(p.y>ry)return vec4(-1.);
   float n=fbm(p*vec2(14.,18.)),wash=.5+.5*sin(time*1.1+p.x*6.);
-  if(p.y>ry-.02*wash*(.5+wind)&&noise(vec2(p.x*40.,time*2.))>.45)return vec4(vec3(.9,.95,1.)*max(lightI,.35),31.);
+  if(p.y>ry-.02*wash*(.5+wind)&&noise(vec2(p.x*40.,time*2.))>.45)return vec4(vec3(.9,.95,1.)*max(lightI,.35),30.);
   vec3 c=mix(vec3(.1,.1,.12),vec3(.36,.34,.33),n)*(.7+.5*smoothstep(ry-.03,ry,p.y));
   c=mix(c,vec3(.93,.95,1.),snowG*smoothstep(ry-.02,ry,p.y));
   return vec4(c*LIc(),27.);
@@ -729,7 +728,7 @@ vec4 beam(vec4 o,vec2 p){
   float r=length(d*vec2(1.,1.2));
   float tot=(I+exp(-r*30.)*.8+exp(-r*7.)*.6*pow(max(cz,0.),10.))*lamp;
   o.rgb+=vec3(1.,.9,.68)*tot;
-  if(tot>.5&&(o.a==1.||o.a==2.||o.a==6.||o.a==21.||o.a==31.))o.a=tot>1.1?16.:21.;
+  if(tot>.5&&(o.a==1.||o.a==2.||o.a==6.||o.a==21.||o.a==30.))o.a=tot>1.1?16.:21.;
   return o;
 }
 void main(){
@@ -757,115 +756,7 @@ void main(){
 }
 `;
 
-// ---------- scene: cabin in a boreal valley under the northern lights ----------
-const BOREAL=KIT+`
-const float HZ=.42;
-float gSnow(){return clamp(max(snowG,smoothstep(.55,1.,tone)*.85),0.,1.);}
-float frozen(){return smoothstep(.8,1.,tone)*.95;}
-float riverC(float y){float t=clamp((HZ-y)/HZ,0.,1.),hw=hwf();return mix(-hw*.05,hw*.35,t)+.07*sin(y*11.+1.)*t+.03*sin(y*23.);}
-float riverW(float y){return .006+.16*pow(clamp((HZ-y)/HZ,0.,1.),1.3);}
-vec2 cabinPos(){float y=.24;return vec2(riverC(y)-riverW(y)-mix(.11,.16,kx()),y);}
-float pathX(float y){vec2 cb=cabinPos();return cb.x+.02+(cb.y-y)*.5+.04*sin(y*14.);}
-float m1(float x){return peaks(x,3.1,HZ+.05,.26+.1*kx(),1.3);}
-float m2(float x){return peaks(x,8.7,HZ+.02,.15,2.2);}
-float trees(float x){
-  float a=x/.014,c=floor(a),f=abs(fract(a)-.5)*2.,b=x/.011+3.,c2=floor(b),f2=abs(fract(b)-.5)*2.;
-  return HZ+.008+max(.07*(.45+.55*h1(c))*(1.-f),.07*(.35+.5*h1(c2+9.))*(1.-f2));
-}
-vec3 aurora(vec2 p){
-  float vis=night*(1.-cloud*.9)*(1.-fog*.7);
-  if(vis<.02||p.y<HZ+.05)return vec3(0.);
-  float x=p.x+.12*sin(p.x*2.1+time*.11)+.06*sin(p.x*5.3-time*.17);
-  float base=mix(HZ+.2,TOPY()*.62,.5)+.07*sin(x*3.+time*.13)+.03*sin(x*9.-time*.2);
-  float h=p.y-base;
-  float ray=.55+.45*pow(noise(vec2(x*38.,time*.25)),2.)+.25*noise(vec2(x*90.,time*.6));
-  float body=smoothstep(-.015,.01,h)*exp(-max(h,0.)*(5.5-2.*noise(vec2(x*4.,time*.1))))+exp(min(h,0.)*18.)*.22*step(h,0.);
-  float fold=.6+.4*sin(x*7.+time*.3+fbm(vec2(x*2.,time*.05))*4.);
-  vec3 col=mix(vec3(.15,1.,.55),vec3(.55,.25,.9),smoothstep(.02,.22,h));
-  col=mix(col,vec3(.9,.3,.6),smoothstep(.18,.35,h)*.5);
-  return col*body*ray*fold*vis*1.3;
-}
-vec3 treeCol(vec2 p){vec3 c=mix(vec3(.03,.14,.09),vec3(.08,.24,.14),noise(p*vec2(90.,40.)))*LIc();return mix(c,vec3(.85,.9,.98)*LIc()*.85,gSnow()*smoothstep(.55,.8,noise(p*vec2(70.,90.))));}
-// everything above the valley floor; also what the river mirrors
-vec4 upper(vec2 p,vec2 cell,bool refl){
-  vec4 o=skyAt(p,HZ);
-  vec3 au=aurora(p);o.rgb+=au;
-  if(!refl){o=starsAt(o,cell);if(max(au.g,au.b)>.22&&(o.a==1.||o.a==3.))o.a=30.;}
-  float a=m1(p.x),b=m2(p.x);
-  if(p.y<a)o=vec4(rockC(p,a,HZ,.45),24.);
-  if(p.y<b){float fo=smoothstep(.02,-.02,p.y-(HZ+.06+.04*noise(vec2(p.x*7.,2.))));o=vec4(mix(rockC(p,b,HZ,.22),treeCol(p),fo),27.);}
-  if(p.y<trees(p.x))o=vec4(mix(treeCol(p),hor*.7,.15),11.);
-  return cloudAt(p,o,HZ,HZ+.3);
-}
-vec4 ground(vec2 p,vec2 cell){
-  float gs=gSnow(),n=fbm(p*vec2(8.,14.));
-  vec3 g=mix(mix(vec3(.25,.35,.14),vec3(.45,.5,.22),n),vec3(.5,.42,.25),tone*.5);
-  float drift=.5+.5*sin(p.x*9.+p.y*30.+fbm(p*5.)*4.);
-  vec3 sn=mix(vec3(.88,.92,1.)*(.8+.2*n),mix(vec3(.55,.65,.85),zen*1.4,.4),smoothstep(.55,.15,drift)*.55); // blue drift shadows
-  vec3 c=mix(g,sn,gs)*LIc();
-  vec2 cb=cabinPos();
-  if(p.y<cb.y){float pd=abs(p.x-pathX(p.y)),pw=.008+.05*(cb.y-p.y);
-    if(pd<pw)c=mix(c,mix(vec3(.55,.5,.45),vec3(.7,.74,.82),gs)*LIc(),.6*smoothstep(pw,pw*.4,pd));
-    float fx=pathX(p.y)+pw+.02+.04*(cb.y-p.y),fy=fract(p.y*14.);
-    if(abs(p.x-fx)<.0035+.006*(cb.y-p.y)&&fy<.55)return vec4(vec3(.3,.2,.13)*LIc(),10.);}
-  if(noise(p*vec2(34.,70.))>.82&&noise(p*vec2(5.,9.))>.55&&p.y<HZ-.03)return vec4(mix(vec3(.25,.24,.23),vec3(.5,.48,.45),n)*LIc(),27.);
-  c+=vec3(1.,.7,.35)*exp(-length((p-cb+vec2(0.,.01))*vec2(1.,2.5))*14.)*night*.5;
-  c+=aurora(vec2(p.x,.8))*.08*gs;
-  if(gs>.5&&h2(cell+floor(time*3.))>.985)c+=vec3(.5)*(lightI*sunP.z+moonP.z*.4);
-  return vec4(c,gs>.5?15.:(fract(n*7.)<.5?7.:9.));
-}
-vec4 river(vec2 p,vec2 cell){
-  float rc=riverC(p.y),rw=riverW(p.y);
-  if(p.y>HZ||abs(p.x-rc)>rw+.004*noise(vec2(p.y*80.,1.)))return vec4(-1.);
-  float d=clamp((HZ-p.y)/.3,0.,1.),fr=frozen();
-  vec4 r=upper(vec2(p.x+.004*sin(p.y*140.+time*2.)*(1.-fr),2.*HZ-p.y),cell,true);
-  vec3 c=mix(mix(vec3(.03,.15,.2),vec3(.08,.28,.3),d)*LIc(),r.rgb,mix(.7,.4,d));
-  c=glints(c,p,cell,d);
-  if(rain>.05)c=rainRings(c,p);
-  float crack=smoothstep(.04,0.,abs(noise(p*vec2(30.,60.))-.5));
-  vec3 ice=mix(vec3(.75,.85,.92),vec3(.55,.7,.82),noise(p*vec2(10.,40.)))*LIc()*(1.-crack*.35)+r.rgb*.2;
-  c=mix(c,ice,fr);
-  c=mix(c,vec3(.9,.93,1.)*LIc()*.8,smoothstep(rw-.006,rw,abs(p.x-rc))*gSnow());
-  return vec4(c,fr>.5?15.:6.);
-}
-vec4 cabin(vec2 p){
-  vec2 cb=cabinPos();float W=.075,dx=p.x-cb.x,by=cb.y,gs=gSnow();
-  vec2 L=lightPos();float side=dx*sign(L.x-cb.x+.0001)>0.?1.:.72;
-  float wt=by+.055,ry=wt+.052*(1.-abs(dx)/(W+.018));
-  if(abs(p.x-cb.x+W*.55)<.007&&p.y>wt&&p.y<ry+.02)return vec4(vec3(.42,.4,.4)*LIc(),22.);
-  if(abs(dx)<W+.018&&p.y>=wt-.004&&p.y<ry+.01*gs)
-    return vec4(mix(vec3(.25,.17,.12)*side,vec3(.94,.96,1.)*(.8+.2*side),gs*smoothstep(-.3,.4,(p.y-wt)/(ry-wt+.001)))*LIc(),29.);
-  if(abs(dx)<W&&p.y>=by&&p.y<wt){
-    float gc=(dx+W)/(2.*W);
-    if((abs(gc-.22)<.08||abs(gc-.78)<.08)&&p.y>by+.016&&p.y<by+.04){
-      if(night>.2)return vec4(vec3(1.,.72,.34)*(.25+.75*night)*(.85+.15*sin(time*2.3+gc*9.)),16.);
-      return vec4(vec3(.12,.15,.2)*lightI,22.);}
-    if(abs(gc-.5)<.065&&p.y<by+.042)return vec4(vec3(.22,.13,.08)*LIc(),22.);
-    return vec4(mix(vec3(.38,.22,.12),vec3(.5,.3,.16),step(.5,fract(p.y*160.)))*side*LIc(),22.);
-  }
-  return vec4(-1.);
-}
-void main(){
-  vec2 cell=floor(vUv*grid);
-  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
-  float cw=aspect/sc/grid.x,ch=1./sc/grid.y,hw=hwf(),gs=gSnow();
-  vec4 o=p.y>=HZ?upper(p,cell,false):ground(p,cell),t;
-  t=river(p,cell);if(t.a>0.)o=t;
-  vec2 cb=cabinPos();
-  t=pineAt(p,cb.x-.12,cb.y+.005,.17,.035,gs);if(t.a>0.)o=t;
-  t=cabin(p);if(t.a>0.)o=t;
-  t=pineAt(p,cb.x+.11,cb.y-.01,.13,.03,gs);if(t.a>0.)o=t;
-  o=smokeAt(o,p,vec2(cb.x-.075*.55,cb.y+.055+.052*(1.-.041/.093)+.02),.4+tone*.8+night*.6+gs);
-  t=pineAt(p,hw*.93,.06,.46,.08,gs);if(t.a>0.)o=t;
-  t=pineAt(p,-hw*.92,.02,.6,.1,gs);if(t.a>0.)o=t;
-  t=pineAt(p,-hw*.72,.0,.34,.07,gs);if(t.a>0.)o=t;
-  o=birdsAt(o,p,cw,ch,HZ+.2);
-  o=weatherFx(o,p,cell,HZ,cw,ch);
-  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
-}
-`;
-
-const SCENES={alpine:{l:'Alpine',f:ALPINE,hz:.66},coast:{l:'Lighthouse',f:COAST,hz:.5},boreal:{l:'Aurora',f:BOREAL,hz:.42}};
+const SCENES={coast:{l:'Lighthouse',f:COAST,hz:.5},alpine:{l:'Alpine',f:ALPINE,hz:.66}};
 
 // ---------- pass 2: turn each cell into a glyph, with outlines and glow ----------
 const GLYPH=`precision highp float;
@@ -904,7 +795,6 @@ void main(){
   if(code==2.&&hs>.35+.8*v)gi=0.;
   if(code==24.&&hs>.25+.6*v)gi=0.;
   if(code==28.&&hs>.3+.7*v)gi=0.;
-  if(code==30.&&hs>.25+.75*v)gi=0.;
   if(code==6.&&hs>.35+.8*v)gi=0.;
   float a=texture2D(tG,vec2((gi+l.x)/nG,l.y)).a;
   vec3 c=col*mix(1.,expo,.15)*1.6;
@@ -920,7 +810,7 @@ void main(){
 
 const qs=new URLSearchParams(location.search);
 let scn=qs.get('scene');try{if(!SCENES[scn])scn=localStorage.getItem('wg-scene')}catch(e){}
-if(!SCENES[scn])scn='alpine';
+if(!SCENES[scn])scn='coast';
 const sceneMat=new THREE.ShaderMaterial({uniforms:U,vertexShader:V,fragmentShader:SCENES[scn].f,depthTest:false,depthWrite:false});
 const GU={tS:{value:rt.texture},tG:{value:null},tP:{value:poolTex},grid:U.grid,nG:{value:95},nP:{value:NP},expo:{value:1},slant:U.slant,dayL:{value:1}};
 const glyphMat=new THREE.ShaderMaterial({uniforms:GU,vertexShader:V,fragmentShader:GLYPH,depthTest:false,depthWrite:false});
