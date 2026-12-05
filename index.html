@@ -149,13 +149,14 @@ const U={grid:{value:new THREE.Vector2(1,1)},aspect:{value:1},sc:{value:1},time:
  fog:{value:0},storm:{value:0},snowG:{value:0},tone:{value:0},flash:{value:0},boltX:{value:0},ffly:{value:0},leafA:{value:0},slant:{value:0},
  lightI:{value:1},night:{value:0},elev:{value:.6},zen:{value:new THREE.Color()},hor:{value:new THREE.Color()},lightC:{value:new THREE.Color(1,1,1)},
  sunP:{value:new THREE.Vector3(0,.9,1)},moonP:{value:new THREE.Vector3(0,.9,0)},bfly:{value:0},tx:{value:0},hx:{value:.2},
- bf0:{value:new THREE.Vector3(0,-9,0)},bf1:{value:new THREE.Vector3(0,-9,0)},bf2:{value:new THREE.Vector3(0,-9,0)}};
+ bf0:{value:new THREE.Vector3(0,-9,0)},bf1:{value:new THREE.Vector3(0,-9,0)},bf2:{value:new THREE.Vector3(0,-9,0)},moonPh:{value:new THREE.Vector2(.5,1)}};
 
 // ---------- pass 1: paint the scene, one sample per character cell; alpha carries the material ----------
 const COMMON=`precision highp float;
 varying vec2 vUv;
 uniform vec2 grid;uniform float aspect,sc,time,wind,cloud,rain,snow,fog,storm,snowG,tone,flash,boltX,ffly,leafA,slant,lightI,night,elev,tx,hx,bfly;
 uniform vec3 zen,hor,lightC,sunP,moonP,bf0,bf1,bf2;
+uniform vec2 moonPh; // live phase (0 new, .5 full) and 1/-1 to mirror it south of the equator
 float h1(float n){return fract(sin(n*12.9898)*43758.5453);}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y);}
@@ -164,6 +165,14 @@ float rid(vec2 p){float v=0.,a=.55;for(int i=0;i<5;i++){float n=1.-abs(noise(p)*
 float hwf(){return .5*aspect/sc;}
 vec2 lightPos(){return mix(moonP.xy,sunP.xy,sunP.z);}
 float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
+// moon disc at offset d: how lit (0..1) for the live phase, or -1 outside it; the dark side keeps a faint earthshine
+vec4 moonAt(vec3 c,vec2 d,float r,float ma){
+  if(length(d)>r||ma<.05)return vec4(-1.);
+  vec2 q=d/r;q.x*=moonPh.y;
+  float t=sqrt(max(1.-q.y*q.y,0.))*cos(6.2832*moonPh.x);
+  float lit=moonPh.x<.5?smoothstep(t-.12,t+.12,q.x):smoothstep(-t+.12,-t-.12,q.x);
+  return vec4(mix(c,mix(mix(c,c*1.1+vec3(.03,.035,.05),night),vec3(.92,.94,1.),lit),ma),lit>.3||night>.5?4.:1.); // by day only the lit part shows
+}
 `;
 const ALPINE=COMMON+`const float LF=.66;
 float amp(){return mix(1.,.42,clamp((sc-.78)/.22,0.,1.));}
@@ -183,7 +192,7 @@ vec4 sky(vec2 p){
   c+=vec3(.45,.55,.9)*.2*exp(-rm*9.)*clear*moonP.z;
   float da=sunP.z*smoothstep(.3,.7,clear),ma=moonP.z*smoothstep(.3,.7,clear);
   if(r<sr&&da>.05)return vec4(mix(c,sunC,da),4.);
-  if(rm<sr*.8&&length(dm-vec2(.016,.011))>sr*.66&&ma>.05)return vec4(mix(c,vec3(.92,.94,1.),ma),4.);
+  vec4 mo=moonAt(c,dm,sr,ma);if(mo.a>0.)return mo;
   return vec4(c,1.);
 }
 
@@ -476,7 +485,7 @@ vec4 skyAt(vec2 p,float hz){
   c+=vec3(.45,.55,.9)*.2*exp(-rm*9.)*clear*moonP.z;
   float da=sunP.z*smoothstep(.3,.7,clear),ma=moonP.z*smoothstep(.3,.7,clear);
   if(r<sr&&da>.05)return vec4(mix(c,sunC,da),4.);
-  if(rm<sr*.8&&length(dm-vec2(.016,.011))>sr*.66&&ma>.05)return vec4(mix(c,vec3(.92,.94,1.),ma),4.);
+  vec4 mo=moonAt(c,dm,sr,ma);if(mo.a>0.)return mo;
   return vec4(c,1.);
 }
 // drifting clouds: a mist band at bandY that sinks to the horizon in fog, plus sky cover that grows with cloud
@@ -666,6 +675,8 @@ vec4 sea(vec2 p,vec2 cell){
   float w2=sin(z*2.9+time*1.7+u*3.+fbm(vec2(u*4.,z*.4))*3.)*.5;
   float wv=w*.7+w2*.3;
   vec3 deep=mix(vec3(.03,.22,.36),vec3(.07,.42,.5),smoothstep(0.,.45,d));
+  deep=mix(deep,mix(vec3(.12,.45,.62),vec3(.15,.62,.66),smoothstep(0.,.45,d)),smoothstep(.05,.4,elev)*(1.-cloud*.5)); // bright turquoise by day
+  deep=mix(deep,vec3(.35,.2,.22),smoothstep(.25,0.,abs(elev-.04))*.35*(1.-cloud*.6)); // warm at dusk
   deep=mix(deep,vec3(.16,.2,.24),storm*.5+rain*.2);
   vec2 rq=vec2(p.x+.012*wv*smoothstep(0.,.2,d),HZ+d*1.6+.01*wv);
   vec4 r=cloudAt(rq,skyAt(rq,HZ),HZ,HZ+.28);
@@ -854,314 +865,12 @@ void main(){
 }
 `;
 
-// ---------- scene: temple lake with a torii, pagoda and cherry tree ----------
-const TEMPLE=KIT+`
-const float HZ=.47,TW=.33;
-float fujiX(){return -hwf()*.2;}
-float fuji(float x){float d=abs(x-fujiX());return HZ+.005+min(.33,.42*max(0.,1.-d/.62))+.006*noise(vec2(x*40.,3.));}
-float hill(float x,float k){return HZ-.01*k+(.02+.1*(1.-k*.35))*fbm(vec2(x*(2.+k*2.5)+k*7.,k*3.));}
-float shoreY(float x){float hw=hwf();return .17+.14*smoothstep(-hw*.15,-hw,x)+.02*fbm(vec2(x*10.,4.));}
-float pagX(){return mix(.14,.42,kx());}
-float toriiX(){return mix(-.07,-.12,kx());}
-float bloom(){return 1.-smoothstep(.75,.95,tone);}
-vec4 pagoda(vec2 p){
-  float px=pagX(),dx=p.x-px,y=HZ+.03;
-  vec2 L=lightPos();float side=dx*sign(L.x-px+.0001)>0.?1.:.75;
-  for(int i=0;i<5;i++){float fi=float(i);
-    float bw=.026-.003*fi,bh=.022-.002*fi,ew=bw+.016,rh=.011;
-    if(p.y>=y&&p.y<y+bh&&abs(dx)<bw){
-      float gc=fract((dx+bw)/(2.*bw)*3.);
-      if(gc>.35&&gc<.65&&p.y>y+bh*.3&&p.y<y+bh*.8){if(night>.3)return vec4(vec3(1.,.7,.35)*(.5+.5*night),16.);return vec4(vec3(.1,.08,.08)*lightI,22.);}
-      return vec4(vec3(.62,.15,.1)*side*LIc(),22.);}
-    y+=bh;
-    float lift=.007*pow(abs(dx)/ew,3.);
-    if(p.y>=y-.002+lift&&p.y<y+rh*(1.-abs(dx)/ew*.6)+lift*.3&&abs(dx)<ew){
-      vec3 c=mix(vec3(.16,.15,.17)*side,vec3(.94,.96,1.),snowG*.85);
-      if(p.y<y+.0035+lift)c=mix(c,vec3(.75,.6,.3),.6);
-      return vec4(c*LIc(),29.);}
-    y+=rh*.75;
-  }
-  if(abs(dx)<.0022&&p.y>=y&&p.y<y+.05)return vec4(vec3(.7,.58,.3)*LIc(),fract((p.y-y)*90.)<.4?22.:10.);
-  return vec4(-1.);
-}
-vec4 torii(vec2 p){
-  float tx=toriiX(),dx=p.x-tx,y=p.y-TW;
-  if(y<0.||y>.21)return vec4(-1.);
-  vec3 red=vec3(.85,.2,.1);
-  vec2 L=lightPos();float ls=sign(L.x-tx+.0001);
-  float po=.055-y*.04;
-  if(abs(abs(dx)-po)<.0055&&y<.18)return vec4(red*((dx-sign(dx)*po)*ls>0.?1.:.72)*LIc(),22.);
-  if(y>.125&&y<.135&&abs(dx)<.072)return vec4(red*.9*LIc(),22.);
-  if(y>.135&&y<.165&&abs(dx)<.006)return vec4(red*.8*LIc(),22.);
-  float up=.012*pow(abs(dx)/.09,2.5);
-  if(y>.165+up&&y<.176+up&&abs(dx)<.088)return vec4(red*LIc(),22.);
-  if(y>.176+up&&y<.19+up*1.4&&abs(dx)<.095)return vec4(mix(vec3(.08,.07,.08),vec3(.94,.96,1.),snowG*.8)*LIc(),29.);
-  return vec4(-1.);
-}
-// everything beyond the water; also what the lake mirrors
-vec4 beyond(vec2 p){
-  vec4 o=skyAt(p,HZ);
-  float f=fuji(p.x);
-  if(p.y<f){
-    float fy=(p.y-HZ)/(f-HZ+.001);
-    float sl=.62-snowG*.15-tone*.06+.1*(noise(vec2(p.x*45.,2.))-.5);
-    float streak=smoothstep(.55,.75,noise(vec2(p.x*60.,p.y*6.)));
-    vec3 c=mix(vec3(.3,.34,.48),vec3(.4,.42,.55),noise(p*vec2(30.,10.)));
-    c=mix(c,vec3(.93,.95,1.),smoothstep(sl,sl+.05,fy+streak*.12));
-    c*=LIc();
-    c+=vec3(1.,.45,.4)*sunP.z*smoothstep(.32,.02,elev)*smoothstep(-.12,.02,elev)*(1.-cloud*.8)*.35*fy;
-    o=vec4(mix(c,hor*.85,.42),24.);
-  }
-  for(int k=0;k<3;k++){float fk=float(k),hy=hill(p.x,fk);
-    if(p.y<hy){
-      vec3 g=mix(vec3(.12,.25,.18),vec3(.2,.34,.2),noise(p*vec2(80.,40.)*(1.+fk)))*(.8+.3*fbm(p*vec2(30.,20.)));
-      g=mix(g,vec3(.45,.2,.1),smoothstep(.4,.75,tone)*.5);
-      g=mix(g,vec3(.85,.88,.95),snowG*smoothstep(.5,.65,noise(p*vec2(60.,90.))));
-      vec3 c=mix(hor*.95,g*LIc(),.35+.3*fk);
-      c=mix(c,hor*.95+.04,exp(-(p.y-HZ+.01*fk)*40.)*.55*(1.-fk*.25)+fog*.25);
-      o=vec4(c,fk<1.5?24.:11.);}}
-  float ix=p.x-pagX();
-  if(p.y<HZ+.035-pow(ix/.17,2.)*.045+.008*noise(vec2(p.x*40.,6.))&&abs(ix)<.17)o=vec4(mix(vec3(.25,.25,.24),vec3(.1,.22,.12),smoothstep(.4,.6,noise(p*vec2(70.,40.))))*LIc(),27.);
-  vec4 t=pagoda(p);if(t.a>0.)o=t;
-  t=pineAt(p,pagX()-.07,HZ+.02,.08,.025,snowG);if(t.a>0.)o=t;
-  t=pineAt(p,pagX()+.075,HZ+.015,.065,.02,snowG);if(t.a>0.)o=t;
-  return o; // clouds are added over the sky only: the mist band mirrored in the lake read as a grey wall
-}
-vec4 lake(vec2 p,vec2 cell){
-  float d=clamp((HZ-p.y)/.3,0.,1.);
-  float rip=(.002+.006*wind)*(1.+d*2.)*sin(p.x*50.+time*1.5+p.y*90.)+.002*sin(p.x*13.-time);
-  vec2 q=vec2(p.x+(.004+.012*d)*sin(p.y*120.+time*2.)+.01*d*(fbm(p*vec2(8.,60.)+time*.2)-.5),2.*HZ-p.y+rip);
-  vec4 r=beyond(q);
-  if(p.y<TW){vec4 tr=torii(vec2(q.x,2.*TW-p.y+rip));if(tr.a>0.)r=tr;}
-  vec3 c=mix(mix(vec3(.05,.22,.3),vec3(.08,.33,.36),d)*LIc(),r.rgb,mix(.78,.22,smoothstep(0.,.8,d))*(1.-rain*.35));
-  if(r.a==16.)c=mix(c,r.rgb,.7);
-  c*=.86+.14*sin(p.y*300.+fbm(p*vec2(5.,40.)+time*.25)*6.);
-  c=glints(c,p,cell,d);
-  if(rain>.05)c=rainRings(c,p);
-  return vec4(c,6.);
-}
-vec4 shore(vec2 p){
-  float sy=shoreY(p.x);
-  if(p.y>sy)return vec4(-1.);
-  float n=fbm(p*vec2(10.,18.)),stone=smoothstep(.64,.7,noise(p*vec2(45.,65.)));
-  vec3 g=mix(mix(vec3(.2,.38,.14),vec3(.42,.55,.22),n),vec3(.5,.42,.22),tone*.45);
-  vec3 c=mix(g,vec3(.5,.52,.46)*(.8+.3*n),stone*.8)*(.75+.35*smoothstep(sy-.12,sy,p.y));
-  c=mix(c,vec3(.92,.95,1.)*(.8+.2*n),snowG);
-  if(p.y>sy-.008)c=mix(c,vec3(.6,.6,.58),.5);
-  return vec4(c*LIc(),snowG>.5?15.:(stone>.5?27.:(fract(n*9.)<.5?7.:8.)));
-}
-vec4 lantern(vec2 p){
-  float lx=-hwf()*.45,by=shoreY(lx)-.012,dx=p.x-lx,y=p.y-by;
-  if(y<0.||y>.12)return vec4(-1.);
-  vec3 st=vec3(.55,.55,.52);
-  vec2 L=lightPos();float s=dx*sign(L.x-lx+.0001)>0.?1.:.75;
-  float lit=clamp(night*1.4,0.,1.);
-  if(y<.012&&abs(dx)<.02)return vec4(st*.85*s*LIc(),27.);
-  if(y<.05&&abs(dx)<.007)return vec4(st*s*LIc(),27.);
-  if(y<.058&&abs(dx)<.016)return vec4(st*s*LIc(),27.);
-  if(y<.085&&abs(dx)<.013){
-    if(abs(dx)<.007&&y>.063&&y<.08){if(lit>.15)return vec4(vec3(1.,.72,.3)*(.4+.6*lit)*(.9+.1*sin(time*3.)),16.);return vec4(vec3(.08)*lightI,22.);}
-    return vec4(st*s*LIc(),27.);}
-  if(y>=.085&&y<.1&&abs(dx)<.024*(1.-(y-.085)/.03)+.004*step(y,.089))return vec4(mix(st*.75,vec3(.94,.96,1.),snowG*.8)*s*LIc(),29.);
-  if(y<.11&&abs(dx)<.004)return vec4(st*s*LIc(),27.);
-  return vec4(-1.);
-}
-vec4 cherry(vec2 p){
-  float hw=hwf(),k=kx(),r=mix(.12,.17,k);
-  vec2 c0=vec2(-hw*.72,.64+.04*k),a=vec2(-hw*.9,shoreY(-hw*.9)-.02),m=vec2(-hw*.78,.45);
-  float bark=min(sdSeg(p,a,m)-.012,sdSeg(p,m,c0+vec2(.03,-.04))-.007);
-  bark=min(bark,sdSeg(p,m+vec2(0.,.04),c0+vec2(-.08,.02))-.005);
-  bark=min(bark,sdSeg(p,c0+vec2(.02,-.03),c0+vec2(.12,.03))-.004);
-  vec2 fl=vec2(fbm(p*12.+vec2(time*.3,0.)),fbm(p*12.+vec2(0.,time*.25)))-.5;
-  vec2 q=p-c0+fl*.015*(.4+wind);
-  float d=length(q*vec2(.8,1.15))-r+(fbm(q*24.)-.5)*.07;
-  if(d<0.&&fbm(q*40.+3.)<.2+.75*bloom()){
-    vec2 L=lightPos();float lit=.5+.5*dot(normalize(q+.0001),normalize(L-c0));
-    float cl=fbm(q*20.+vec2(0.,time*.1));
-    vec3 c=mix(mix(vec3(1.,.62,.75),vec3(1.,.85,.9),cl),mix(vec3(.95,.35,.12),vec3(.75,.12,.08),cl),smoothstep(.35,.7,tone))*(.45+.55*lit)*(.75+.4*cl);
-    c=mix(c,vec3(.94,.96,1.)*(.7+.3*lit),snowG*smoothstep(.1,.7,normalize(q+.0001).y));
-    return vec4(c*LIc(),12.);}
-  if(bark<0.)return vec4(vec3(.22,.14,.12)*LIc(),10.);
-  float tw=abs(noise(q*vec2(26.,22.))-.5)+abs(noise(q*vec2(9.,11.)+4.)-.5)*.5; // bare twigs, lacy as the blossom thins
-  if(d<.02&&tw<.085*(1.-bloom()*.8)*(1.-smoothstep(-.05,.02,d)*.5))return vec4(mix(vec3(.25,.17,.14),vec3(.94,.96,1.),snowG*.7)*LIc(),10.);
-  return vec4(-1.);
-}
-void main(){
-  vec2 cell=floor(vUv*grid);
-  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
-  float cw=aspect/sc/grid.x,ch=1./sc/grid.y,hw=hwf();
-  vec4 o=p.y>=HZ?cloudAt(p,starsAt(beyond(p),cell),HZ,HZ+.24):lake(p,cell),t;
-  t=torii(p);if(t.a>0.)o=t;
-  if(night>.3&&storm<.3&&p.y<HZ){for(int i=0;i<6;i++){float fi=float(i); // floating lanterns
-    vec2 lp=vec2(mod(h1(fi*2.7)*2.*hw+time*.004*(1.+h1(fi)),2.*hw)-hw,HZ-.03-.12*h1(fi*5.1));
-    if(lp.y<shoreY(lp.x)+.01)continue;
-    vec2 dd=abs(p-lp)/vec2(cw,ch);
-    if(dd.x<.6&&dd.y<.6)o=vec4(vec3(1.,.7,.32)*(.6+.4*night),16.);
-    else if(dd.x<.6&&abs(p.y-lp.y+ch*1.6)<ch*.8)o=vec4(mix(o.rgb,vec3(1.,.62,.28),.55*night),6.);}}
-  t=shore(p);if(t.a>0.)o=t;
-  t=lantern(p);if(t.a>0.)o=t;
-  t=cherry(p);if(t.a>0.)o=t;
-  float pa=.7*bloom()*(1.-smoothstep(.35,.6,tone))*(1.-rain*.6)*(1.-snow);
-  if(pa>.05){for(int i=0;i<10;i++){float fi=float(i);if(fi>=pa*10.)break; // drifting petals
-    float life=fract(time*.045*(1.+wind)+h1(fi*5.3));
-    vec2 lp=vec2(-hw*.75+.2*h1(fi*2.7)+life*(.12+.4*wind)*(1.+h1(fi))+.03*sin(time*2.+fi*4.),.66-life*.45);
-    vec2 dd=abs(p-lp)/vec2(cw,ch);
-    if(dd.x<.55&&dd.y<.55)o=vec4(vec3(1.,.7,.8)*max(lightI,.5)*1.1,23.);}}
-  o=birdsAt(o,p,cw,ch,HZ+.2);
-  o=weatherFx(o,p,cell,HZ,cw,ch);
-  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
-}
-`;
-
-// ---------- scene: a city street seen through a rainy window ----------
-const CITY=KIT+`
-const float HZ=.32,SILL=.13;
-float transom(){return TOPY()*.62;}
-float interior(){return night;} // the room lamp is on after dark
-vec4 building(vec2 p){
-  float bw=.19,bid=floor(p.x/bw+50.),bx=fract(p.x/bw+50.);
-  if(bx<.04||p.y<HZ)return vec4(-1.);
-  float top=HZ+.24+.3*h1(bid*2.3)+.1*step(.75,h1(bid*5.1));
-  vec2 L=lightPos();float side=mix(.82,1.,step(0.,(bx-.5)*sign(L.x-p.x+.0001)));
-  if(p.y>top+.012){
-    float wt=step(.5,h1(bid*7.));
-    if(wt>.5&&bx>.25&&bx<.5&&p.y<top+.07){
-      if(p.y>top+.035)return vec4(vec3(.35,.25,.18)*side*LIc(),22.);
-      if(abs(fract((bx-.25)/.25*2.)-.5)>.38)return vec4(vec3(.15)*LIc(),10.);}
-    if(h1(bid*9.)>.55&&abs(bx-.82)<.008&&p.y<top+.12){
-      if(p.y>top+.112&&night>.3&&fract(time*.5+bid)<.5)return vec4(vec3(1.,.15,.1),16.);
-      return vec4(vec3(.2)*LIc(),10.);}
-    return vec4(-1.);
-  }
-  if(p.y>=top)return vec4(vec3(.18,.17,.19)*LIc(),29.);
-  float pk=h1(bid*3.);
-  vec3 fac=pk<.3?vec3(.55,.25,.18):pk<.55?vec3(.75,.68,.55):pk<.8?vec3(.35,.38,.42):vec3(.25,.42,.42);
-  fac*=.85+.15*noise(p*vec2(200.,40.));
-  if(h1(bid*9.)>.6&&bx>.84&&bx<.95&&p.y>HZ+.1&&p.y<HZ+.24){ // neon sign
-    float on=step(.06,fract(sin(floor(time*7.)+bid*3.)*437.5))*mix(.55,1.,night);
-    vec3 nc=h1(bid*4.)>.5?vec3(1.,.25,.6):vec3(.2,.9,1.);
-    float letter=step(.45,h2(vec2(floor(bx*90.),floor(p.y*70.))));
-    if(bx<.855||bx>.935||p.y<HZ+.105||p.y>HZ+.235)return vec4(nc*.8*on,16.);
-    return letter>.5?vec4(nc*on,16.):vec4(vec3(.05,.04,.06),22.);}
-  if(p.y<HZ+.05){ // shopfront and awning
-    if(p.y>HZ+.036)return vec4(mix(vec3(.75,.15,.12),vec3(.9,.88,.82),step(.5,fract(bx*14.)))*LIc(),29.);
-    if(bx>.12&&bx<.88&&p.y>HZ+.006)return vec4(mix(vec3(.25,.3,.32)*LIc(),vec3(1.,.82,.5)*.85,.25+.75*night),night>.3?16.:22.);
-    return vec4(fac*.7*side*LIc(),22.);}
-  float fx=fract(bx*7.),fy=fract((p.y-HZ)/.045),flo=floor((p.y-HZ)/.045),wc=floor(bx*7.);
-  if(fx>.22&&fx<.78&&fy>.25&&fy<.8){
-    float hs=h2(vec2(bid*13.+wc,flo));
-    float on=step(.5,hs)*smoothstep(.1,.6,night)+step(.93,hs)*.6;
-    if(h2(vec2(bid+wc,flo+9.))>.9)on*=.6+.4*sin(time*7.+hs*20.);
-    if(on>.3)return vec4(mix(vec3(1.,.78,.45),vec3(.7,.85,1.),step(.8,h2(vec2(wc,flo+bid))))*(.6+.4*on),16.);
-    return vec4(mix(vec3(.08,.09,.11),hor*.55+zen*.15,.55*lightI)*(.8+.4*fy),22.);}
-  return vec4(fac*side*LIc(),22.);
-}
-vec4 street(vec2 p,vec2 cell){
-  float wet=clamp(max(rain,storm)*.9+snowG*.3,0.,1.);
-  vec3 c;
-  if(p.y>HZ-.03)return vec4(mix(vec3(.45,.44,.42),vec3(.92,.94,1.),snowG*.8)*LIc(),22.);
-  if(p.y<.17)return vec4(mix(vec3(.4,.39,.37),vec3(.92,.94,1.),snowG*.8)*LIc(),22.);
-  c=mix(vec3(.16,.16,.18),vec3(.9,.92,.98),snowG*.7*(.7+.3*step(.5,fract(p.y*60.))))*LIc();
-  if(abs(p.y-.208)<.003&&fract(p.x*6.)<.5)c=mix(vec3(.85,.75,.3)*LIc(),c,snowG);
-  if(wet>.05){
-    vec2 q=vec2(p.x+.003*sin(p.y*200.+time*3.),2.*HZ-p.y+.01*noise(vec2(p.x*30.,p.y*80.)));
-    vec4 r=building(q);vec3 rc=r.a>0.?r.rgb:skyAt(q,HZ).rgb;
-    c=mix(c,rc,wet*(r.a==16.?.75:.4));}
-  return vec4(c,6.);
-}
-vec4 traffic(vec2 p){
-  float hw=hwf(),tx=mod(time*.07,2.*hw+1.4)-hw-.7;
-  if(p.x>tx&&p.x<tx+.55&&p.y>.212&&p.y<.29){ // tram
-    float u=(p.x-tx)/.55;
-    if(p.y>.245&&p.y<.275&&fract(u*9.)>.15)return night>.3?vec4(vec3(1.,.88,.6),16.):vec4(mix(vec3(.15,.2,.25),zen,.4)*lightI,22.);
-    if(u>.985&&p.y<.23&&(night>.3||rain>.3))return vec4(vec3(1.,.95,.8),16.);
-    return vec4(mix(vec3(.9,.75,.15),vec3(.8,.15,.1),step(p.y,.235))*LIc(),22.);}
-  if(p.y>=.29&&p.y<.36&&abs(p.x-tx-.27)<.07*(1.-(p.y-.29)/.07)&&abs(abs(p.x-tx-.27)-.07*(1.-(p.y-.29)/.07))<.004)return vec4(vec3(.2)*LIc(),10.);
-  if(abs(p.y-.36)<.002)return vec4(vec3(.15)*LIc(),10.); // overhead wire
-  for(int i=0;i<2;i++){float fi=float(i),cx=hw+.2-mod(time*.12+fi*.9,2.*hw+.6);
-    if(p.x>cx&&p.x<cx+.09&&p.y>.174&&p.y<.204){
-      if(p.x<cx+.008&&p.y<.189&&(night>.3||rain>.3))return vec4(vec3(1.,.95,.75),16.);
-      if(p.x>cx+.084&&p.y<.189&&night>.3)return vec4(vec3(1.,.1,.05),16.);
-      return vec4(mix(vec3(.15,.3,.6),vec3(.7,.7,.72),h1(fi))*LIc()*(p.y>.194?.7:1.),22.);}}
-  float lp=fract(p.x/.32+.2)*.32; // street lamps on the far kerb
-  if(abs(lp-.16)<.003&&p.y>HZ-.025&&p.y<HZ+.075)return vec4(vec3(.15)*LIc(),10.);
-  if(abs(lp-.16)<.009&&p.y>=HZ+.075&&p.y<HZ+.085){float on=clamp(night*1.3+fog+storm,0.,1.);return on>.2?vec4(vec3(1.,.82,.5)*on,16.):vec4(vec3(.3)*LIc(),22.);}
-  return vec4(-1.);
-}
-vec4 outside(vec2 p,vec2 cell){
-  vec4 o;
-  if(p.y>=HZ){
-    o=cloudAt(p,starsAt(skyAt(p,HZ),cell),HZ,HZ+.55);
-    float fc=floor(p.x/.045+40.),fh=HZ+.1+.22*pow(h1(fc*1.7),2.);
-    if(p.y<fh){o=vec4(mix(hor*.75,vec3(.2,.22,.28)*LIc(),.4),24.);
-      if(night>.3&&h2(vec2(floor(p.x*160.),floor(p.y*150.)))>.8)o=vec4(vec3(1.,.8,.5)*.55*night,3.);}
-    vec4 b=building(p);if(b.a>0.)o=b;
-  }else o=street(p,cell);
-  vec4 t=traffic(p);if(t.a>0.)o=t;
-  return o;
-}
-vec4 glass(vec4 o,vec2 p,vec2 cell){
-  float wet=max(rain,storm*.8);
-  float mist=clamp(fog*.8+smoothstep(.7,1.,tone)*.35,0.,1.);
-  o.rgb=mix(o.rgb,vec3(.55,.6,.66)*lightI+vec3(1.,.75,.45)*.12*interior(),mist*.45);
-  if(mist>.3&&h2(cell+.5)<mist*.5&&o.a!=16.)o.a=21.;
-  if(snowG>.02){float sy=SILL+snowG*(.018+.02*noise(vec2(p.x*20.,1.))+.03*smoothstep(.06,0.,min(abs(p.x)-.009,hwf()-.04-abs(p.x))));
-    if(p.y<sy)return vec4(vec3(.92,.95,1.)*max(lightI,.5),15.);}
-  if(wet>.05){
-    vec2 g=p*vec2(55.,35.);vec2 id=floor(g),f=fract(g)-.5;
-    if(h2(id)<wet*.35&&length(f*vec2(1.,1.3))<.18+.2*h2(id+3.)){o.rgb=o.rgb*1.4+vec3(.08,.1,.12)*lightI;o.a=31.;}
-    float col=floor(cell.x/3.);
-    if(h1(col)<wet*.3&&mod(cell.x,3.)<1.){float head=fract(-time*(.05+.08*h1(col+1.))+h1(col+2.))*TOPY();
-      if(p.y>head&&p.y<head+.1){o.rgb=o.rgb*1.3+vec3(.1,.12,.15)*lightI;o.a=7.;}
-      if(abs(p.y-head)<.006)o=vec4(o.rgb*1.5+.1,31.);}
-  }
-  return o;
-}
-vec4 frame(vec2 p){
-  float hw=hwf(),T=TOPY();
-  vec3 room=mix(lightC*lightI*.7,vec3(1.,.72,.42)*.75,interior());
-  if(p.y<SILL){
-    if(p.y>SILL-.018)return vec4(mix(vec3(.5,.34,.2),vec3(.62,.44,.26),noise(vec2(p.x*3.,p.y*200.)))*room,22.);
-    return vec4(vec3(.3,.2,.12)*(.8+.2*noise(vec2(p.x*60.,p.y*5.)))*room,10.);}
-  float ex=min(hw-abs(p.x),T-p.y),m=min(abs(p.x),abs(p.y-transom()));
-  if(ex<.035||m<.009){
-    float edge=ex<.035?smoothstep(.035,.028,ex):smoothstep(.009,.004,m);
-    vec3 w=mix(vec3(.28,.18,.1),vec3(.42,.28,.16),noise(m<.009&&abs(p.x)<.009?vec2(p.x*90.,p.y*4.):vec2(p.x*4.,p.y*90.)));
-    return vec4(w*room*(.75+.35*(1.-edge)),10.);}
-  return vec4(-1.);
-}
-vec4 sillThings(vec2 p){
-  float hw=hwf(),px=-hw*.55,mx=hw*.5;
-  vec3 room=mix(lightC*lightI*.75,vec3(1.,.72,.42)*.8,interior());
-  if(p.y>=SILL&&p.y<SILL+.06&&abs(p.x-px)<.022+.006*(p.y-SILL)/.06)return vec4(vec3(.72,.36,.2)*(.8+.3*step(SILL+.05,p.y))*room,22.);
-  vec2 q=p-vec2(px,SILL+.11);
-  float lv=length(q*vec2(1.,1.2))-.06+(fbm(q*30.+vec2(time*.2,0.))-.5)*.05;
-  if(lv<0.&&fbm(q*45.)>.32)return vec4(mix(vec3(.12,.35,.12),vec3(.35,.6,.2),fbm(q*20.))*room,11.);
-  if(abs(p.x-px)<.003&&p.y>SILL+.05&&p.y<SILL+.08)return vec4(vec3(.2,.35,.15)*room,10.);
-  if(p.y>=SILL&&p.y<SILL+.05&&abs(p.x-mx)<.018)return vec4(vec3(.85,.82,.75)*(.75+.35*smoothstep(-.018,.018,p.x-mx))*room,22.);
-  if(p.y>=SILL+.01&&p.y<SILL+.04&&abs(p.x-mx-.024)<.008&&abs(p.x-mx-.024)>.003)return vec4(vec3(.85,.82,.75)*room,22.);
-  return vec4(-1.);
-}
-void main(){
-  vec2 cell=floor(vUv*grid);
-  vec2 p=vec2((vUv.x-.5)*aspect,vUv.y)/sc;
-  float cw=aspect/sc/grid.x,ch=1./sc/grid.y;
-  vec4 o=outside(p,cell);
-  o=birdsAt(o,p,cw,ch,HZ+.4);
-  o=weatherFx(o,p,cell,HZ,cw,ch);
-  o=glass(o,p,cell);
-  vec4 t=frame(p);if(t.a>0.)o=t;
-  t=sillThings(p);if(t.a>0.)o=t;
-  o=smokeAt(o,p,vec2(hwf()*.5,SILL+.05),.55+tone*.4);
-  gl_FragColor=vec4(o.rgb,(o.a*8.+4.)/255.);
-}
-`;
-const SCENES={alpine:{l:'Alpine',f:ALPINE,hz:.66},coast:{l:'Lighthouse',f:COAST,hz:.5},boreal:{l:'Aurora',f:BOREAL,hz:.42},temple:{l:'Temple',f:TEMPLE,hz:.47},city:{l:'City',f:CITY,hz:.3}};
+const SCENES={alpine:{l:'Alpine',f:ALPINE,hz:.66},coast:{l:'Lighthouse',f:COAST,hz:.5},boreal:{l:'Aurora',f:BOREAL,hz:.42}};
 
 // ---------- pass 2: turn each cell into a glyph, with outlines and glow ----------
 const GLYPH=`precision highp float;
 varying vec2 vUv;
-uniform sampler2D tS,tG,tP;uniform vec2 grid;uniform float nG,nP,expo,slant;
+uniform sampler2D tS,tG,tP;uniform vec2 grid;uniform float nG,nP,expo,slant,dayL;
 float codeAt(vec2 uv){return floor(texture2D(tS,uv).a*255./8.);}
 void main(){
   vec2 cell=floor(vUv*grid),l=fract(vUv*grid),px=1./grid,cu=(cell+.5)*px;
@@ -1198,14 +907,14 @@ void main(){
   if(code==30.&&hs>.25+.75*v)gi=0.;
   if(code==6.&&hs>.35+.8*v)gi=0.;
   float a=texture2D(tG,vec2((gi+l.x)/nG,l.y)).a;
-  vec3 c=col*mix(1.,expo,.45)*1.6;
+  vec3 c=col*mix(1.,expo,.15)*1.6;
   float lu=dot(c,vec3(.299,.587,.114));c=max(mix(vec3(lu),c,1.25),0.);
   float selfGlow=(code==16.||code==4.)?1.:0.;
   vec2 lc=l-.5;float spot=exp(-dot(lc,lc)*6.);
   float ex=smoothstep(0.,.08,l.x)*smoothstep(1.,.92,l.x)*smoothstep(0.,.08,l.y)*smoothstep(1.,.92,l.y);
-  vec3 bgc=c*.4*(.68+.32*ex);
-  vec3 fg=c*1.12+.03;
-  float vig=.62+.38*smoothstep(.95,.3,length((vUv-.5)*vec2(1.15,1.)));
+  vec3 bgc=c*mix(.4,.7,dayL)*(.68+.32*ex);
+  vec3 fg=c*mix(1.12,1.3,dayL)+.03;
+  float vl=mix(.62,.82,dayL),vig=vl+(1.-vl)*smoothstep(.95,.3,length((vUv-.5)*vec2(1.15,1.)));
   gl_FragColor=vec4((mix(bgc,fg,a)+bl*.09*(.6+.4*spot)+c*.12*selfGlow*spot)*vig,1.);
 }`;
 
@@ -1213,7 +922,7 @@ const qs=new URLSearchParams(location.search);
 let scn=qs.get('scene');try{if(!SCENES[scn])scn=localStorage.getItem('wg-scene')}catch(e){}
 if(!SCENES[scn])scn='alpine';
 const sceneMat=new THREE.ShaderMaterial({uniforms:U,vertexShader:V,fragmentShader:SCENES[scn].f,depthTest:false,depthWrite:false});
-const GU={tS:{value:rt.texture},tG:{value:null},tP:{value:poolTex},grid:U.grid,nG:{value:95},nP:{value:NP},expo:{value:1},slant:U.slant};
+const GU={tS:{value:rt.texture},tG:{value:null},tP:{value:poolTex},grid:U.grid,nG:{value:95},nP:{value:NP},expo:{value:1},slant:U.slant,dayL:{value:1}};
 const glyphMat=new THREE.ShaderMaterial({uniforms:GU,vertexShader:V,fragmentShader:GLYPH,depthTest:false,depthWrite:false});
 const quad=new THREE.PlaneGeometry(2,2),cam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 const S1=new THREE.Scene();S1.add(new THREE.Mesh(quad,sceneMat));
@@ -1245,31 +954,51 @@ if(document.fonts)document.fonts.load(`700 14px "JetBrains Mono"`).then(resize).
 // ---------- weather, light and life ----------
 const WX={clear:{cloud:.06},partly:{cloud:.45},cloudy:{cloud:.85},fog:{cloud:.55,fog:1},drizzle:{cloud:.8,rain:.35},rain:{cloud:.92,rain:.8},snow:{cloud:.8,snow:1},storm:{cloud:1,rain:1,storm:1}};
 const SNAP=/[?&]snap/.test(location.search)?40:1;
-const cur={cloud:.06,rain:0,snow:0,fog:0,storm:0,wind:.3,snowG:0,elev:.6,prog:.4,tone:.3,bfly:0,ffly:0,leafA:0};
+const cur={cloud:.06,rain:0,snow:0,fog:0,storm:0,wind:.3,snowG:0,elev:.6,sx:0,sy:.8,mx:0,my:.8,mv:0,tone:.3,bfly:0,ffly:0,leafA:0};
+let placed=false;
 let live=null,preview=null,todMode=0,flash=0,nextBolt=2;
 const TOD=[null,{e:.7,pr:.2,l:'day'},{e:.06,pr:.1,l:'dusk'},{e:-.7,pr:.84,l:'night'}];
 const mix3=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const sstep=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
-function liveSun(){
-  if(!live)return{e:.6,pr:.4};
-  const now=(live.nowMin+(Date.now()-live.at)/60000)%1440,{sr,ss}=live;
-  if(now>=sr&&now<=ss){const pr=(now-sr)/(ss-sr);return{e:Math.sin(Math.PI*pr)*.9,pr}}
-  const nl=1440-(ss-sr),x=now>ss?now-ss:now+1440-ss,pr=x/nl;return{e:-Math.sin(Math.PI*pr)*.8,pr}
+// The real sun and moon over the chosen city right now (low-precision formulas after SunCalc by
+// V. Agafonkin, BSD): altitude, a screen x from azimuth, and the moon's phase (0 new, .5 full).
+const RAD=Math.PI/180,OB=23.4397*RAD;
+const raDec=(l,b)=>[Math.atan2(Math.sin(l)*Math.cos(OB)-Math.tan(b)*Math.sin(OB),Math.cos(l)),Math.asin(Math.sin(b)*Math.cos(OB)+Math.cos(b)*Math.sin(OB)*Math.sin(l))];
+function astro(ms,lat,lon){
+  const d=ms/864e5-10957.5,la=lat*RAD;
+  const M=RAD*(357.5291+.98560028*d),S=raDec(M+RAD*(1.9148*Math.sin(M)+.02*Math.sin(2*M)+.0003*Math.sin(3*M)+102.9372)+Math.PI,0);
+  const Mm=RAD*(134.963+13.064993*d),Mo=raDec(RAD*(218.316+13.176396*d)+RAD*6.289*Math.sin(Mm),RAD*5.128*Math.sin(RAD*(93.272+13.22935*d)));
+  const st=RAD*(280.16+360.9856235*d+lon);
+  const pos=([ra,dec])=>{const H=st-ra;return{az:Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(la)-Math.tan(dec)*Math.cos(la)),alt:Math.asin(Math.sin(la)*Math.sin(dec)+Math.cos(la)*Math.cos(dec)*Math.cos(H))}};
+  // azimuth runs from south, westward positive; the view faces the equator, so east is on the left north of it
+  const toX=az=>{const a=az-(lat<0?Math.PI:0);return Math.max(-1.4,Math.min(1.4,Math.atan2(Math.sin(a),Math.cos(a))/(Math.PI/2)))};
+  const sp=pos(S),mp=pos(Mo);
+  const phi=Math.acos(Math.sin(S[1])*Math.sin(Mo[1])+Math.cos(S[1])*Math.cos(Mo[1])*Math.cos(S[0]-Mo[0]));
+  const inc=Math.atan2(149598000*Math.sin(phi),385001-149598000*Math.cos(phi));
+  const ang=Math.atan2(Math.cos(S[1])*Math.sin(S[0]-Mo[0]),Math.sin(S[1])*Math.cos(Mo[1])-Math.cos(S[1])*Math.sin(Mo[1])*Math.cos(S[0]-Mo[0]));
+  return{sAlt:sp.alt,mAlt:mp.alt,sx:toX(sp.az),mx:toX(mp.az),phase:.5+.5*inc*(ang<0?-1:1)/Math.PI};
 }
 function step(t,dt){
   const k=preview||(live?live.kind:'clear');
   const tg=Object.assign({cloud:0,rain:0,snow:0,fog:0,storm:0},WX[k]);
   tg.wind=k=='storm'?.95:preview?(live?Math.max(.25,Math.min(1,live.wind/40)):.35):(live?Math.min(1,Math.max(.08,live.wind/40)):.3);
   tg.snowG=k=='snow'?1:0;
-  const sun=TOD[todMode]||liveSun();tg.elev=sun.e;tg.prog=sun.pr;
+  // live: the real sky; a Time preview: a set sun and moon. Either way positions ease like everything else.
+  const A=astro(Date.now(),city.lat,city.lon),P=TOD[todMode],hz=SCENES[scn].hz,topY=1/U.sc.value;
+  const yOf=k=>hz-.04+Math.max(k,-.15)*(topY-hz+.02)*.95;
+  if(P){tg.elev=P.e;tg.sx=(-.85+1.7*P.pr)*halfW;tg.sy=yOf(P.e);tg.mx=(-.85+1.7*(1-P.pr))*halfW;tg.my=hz+.06+Math.max(-P.e,0)*(topY-hz-.06)*.75;tg.mv=1-sstep(-.12,.02,P.e)}
+  else{tg.elev=Math.max(-.8,Math.min(.9,A.sAlt/RAD/25)); // -6° (end of civil twilight) reads as night, +10° as full day
+    tg.sx=A.sx*halfW*.9;tg.sy=yOf(Math.sin(A.sAlt)/.9);tg.mx=A.mx*halfW*.9;tg.my=yOf(Math.sin(A.mAlt)/.9);tg.mv=sstep(-.02,.04,Math.sin(A.mAlt))}
+  U.moonPh.value.set(A.phase,city.lat<0?-1:1);
   tg.tone=live?sstep(15,4,live.temp):.4;
   const precip=Math.max(tg.rain,tg.snow);
   tg.bfly=(tg.elev>.12&&precip<.1&&tg.fog<.5&&tg.cloud<.9)?1:0;
   tg.ffly=(tg.elev<-.05&&precip<.1)?1:0;
   tg.leafA=Math.min(1,Math.max(0,tg.tone*.9+tg.wind*.6-.25))*(1-tg.snow);
-  for(const key in tg){const rate=key=='snowG'?.09:key=='prog'?.22:key=='elev'?.3:.32;
+  if(!placed){for(const key of['elev','sx','sy','mx','my','mv'])cur[key]=tg[key];placed=true} // start in the right sky, not gliding into it
+  for(const key in tg){const rate=key=='snowG'?.09:key=='elev'?.3:.32;
     cur[key]+=(tg[key]-cur[key])*Math.min(1,dt*rate*SNAP)}
-  const e=cur.elev,NIGHT={z:[.02,.035,.1],h:[.07,.1,.2],l:[.72,.8,1.1]},DUSK={z:[.16,.2,.46],h:[1,.5,.28],l:[1,.72,.52]},DAY={z:[.16,.42,.85],h:[.62,.8,.96],l:[1,.98,.92]};
+  const e=cur.elev,NIGHT={z:[.02,.035,.1],h:[.07,.1,.2],l:[.72,.8,1.1]},DUSK={z:[.2,.17,.44],h:[1,.48,.26],l:[1,.7,.5]},DAY={z:[.24,.5,.95],h:[.68,.84,.98],l:[1,.98,.92]};
   let z,h,lc;
   if(e<0){const a=sstep(-.25,0,e);z=mix3(NIGHT.z,DUSK.z,a);h=mix3(NIGHT.h,DUSK.h,a);lc=mix3(NIGHT.l,DUSK.l,a)}
   else{const a=sstep(.05,.4,e);z=mix3(DUSK.z,DAY.z,a);h=mix3(DUSK.h,DAY.h,a);lc=mix3(DUSK.l,DAY.l,a)}
@@ -1282,11 +1011,9 @@ function step(t,dt){
   flash=Math.max(0,flash-dt*5);li+=flash*.9;
   U.zen.value.setRGB(...z);U.hor.value.setRGB(...h);U.lightC.value.setRGB(...lc);
   U.lightI.value=li;U.night.value=night;U.elev.value=e;
-  const sx=(-.85+1.7*cur.prog)*halfW;
-  const topY=1/U.sc.value;
-  const hz=SCENES[scn].hz;
-  U.sunP.value.set(sx,hz-.04+Math.max(e,-.15)*(topY-hz+.02)*.95,sstep(-.14,.04,e));
-  U.moonP.value.set((-.85+1.7*(1-cur.prog))*halfW,hz+.06+Math.max(-e,0)*(topY-hz-.06)*.75,1-sstep(-.12,.02,e));
+  U.sunP.value.set(cur.sx,cur.sy,sstep(-.14,.04,e));
+  U.moonP.value.set(cur.mx,cur.my,cur.mv*(.35+.65*night)); // a daytime moon shows faintly
+  GU.dayL.value=sstep(-.15,.35,e)*(1-grey*.35);
   U.bfly.value=cur.bfly;
   for(const key of['cloud','rain','snow','fog','storm','wind','snowG','tone','ffly','leafA'])U[key].value=cur[key];
   U.flash.value=flash;U.slant.value=cur.wind*.7;U.time.value=t;
@@ -1312,16 +1039,14 @@ if(!city){try{city=JSON.parse(localStorage.getItem('wg-city'))}catch(e){}}
 const firstRun=!city;if(!city)city=DEF;
 const save=()=>{try{localStorage.setItem('wg-city',JSON.stringify(city))}catch(e){}};
 if(!firstRun)save();
-const mins=s=>{const m=/T(\d\d):(\d\d)/.exec(s||'');return m?+m[1]*60+ +m[2]:720};
 let lastLoad=0;
 async function load(){
   $('city').textContent=city.name;
   try{
-    const u=`https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=1`;
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`;
     const r=await fetch(u);if(!r.ok)throw 0;const d=await r.json();const c=d.current;
     live={kind:kindOf(c.weather_code),temp:Math.round(c.temperature_2m),feels:Math.round(c.apparent_temperature),wind:Math.round(c.wind_speed_10m),
-      hi:Math.round(d.daily.temperature_2m_max[0]),lo:Math.round(d.daily.temperature_2m_min[0]),
-      nowMin:mins(c.time),sr:mins(d.daily.sunrise[0]),ss:mins(d.daily.sunset[0]),at:Date.now()};
+      hi:Math.round(d.daily.temperature_2m_max[0]),lo:Math.round(d.daily.temperature_2m_min[0])};
     lastLoad=Date.now();
     $('temp').textContent=live.temp+'°';$('cond').textContent=LABEL[live.kind];
     $('meta').textContent=`H ${live.hi}°  L ${live.lo}°  ·  feels ${live.feels}°  ·  wind ${live.wind} km/h`;
