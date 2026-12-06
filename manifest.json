@@ -1,7 +1,7 @@
 {
   "name": "ASCII Weather",
   "short_name": "ASCII Weather",
-  "description": "Live weather painted as an animated ASCII landscape. Made by Tushar Yadav.",
+  "description": "Live weather painted as an animated ASCII landscape.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
