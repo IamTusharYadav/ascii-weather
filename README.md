@@ -6,7 +6,7 @@ Live weather for any city, painted as an animated ASCII landscape. A lighthouse 
 alpine lake, drawn in coloured glyphs, with the real sun and moon position, day/dusk/night light,
 and rain, snow, fog or thunderstorms whenever the actual weather has them.
 
-This is a hobby project by Tushar Yadav, built for fun.
+Made by Tushar Yadav, mostly so there is something nice to look at while it rains.
 
 ## Features
 
