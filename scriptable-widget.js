@@ -1,4 +1,4 @@
-// Weather Globe home screen widget for the free Scriptable app (iOS).
+// ASCII Weather home screen widget for the free Scriptable app (iOS).
 // Setup: paste this into a new Scriptable script, add a Scriptable widget (small, medium or large),
 // long-press it > Edit Widget > Script: this one, Parameter: your city (e.g. Fulda).
 // It paints a still of the app's alpine lake in coloured ASCII tiles, with the live weather and
@@ -390,7 +390,7 @@ try {
 } catch (e) {
   widget = new ListWidget();
   widget.backgroundColor = new Color("#030508");
-  const t = widget.addText(`Weather Globe\n${e.message || "Could not load the weather."}`);
+  const t = widget.addText(`ASCII Weather\n${e.message || "Could not load the weather."}`);
   t.font = Font.mediumMonospacedSystemFont(11); t.textColor = new Color("#e8eef8", .8);
   widget.url = APP_URL;
 }

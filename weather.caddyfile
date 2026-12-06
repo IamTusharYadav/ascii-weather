@@ -1,4 +1,4 @@
-# Weather Globe. Lives on the VPS as /root/edge/sites/weather.caddyfile; the edge stack
+# ASCII Weather. Lives on the VPS as /root/edge/sites/weather.caddyfile; the edge stack
 # bind-mounts the host's /var/www/weather at the same path, and deploy.sh copies the app there.
 
 weather.tusharyadav.dev {
